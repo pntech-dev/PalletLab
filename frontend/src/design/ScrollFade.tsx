@@ -5,6 +5,7 @@ import {
     useRef,
     type CSSProperties,
     type ReactNode,
+    type RefObject,
 } from "react";
 import { computeScrollTargetForItem } from "./scrollFadeMath";
 
@@ -12,6 +13,8 @@ type ScrollFadeProps = {
     size?: number;
     shrink?: number;
     blur?: number;
+    scrollRef?: RefObject<HTMLDivElement | null>;
+    tabIndex?: number;
     className?: string;
     role?: string;
     ariaLabel?: string;
@@ -23,6 +26,8 @@ export function ScrollFade({
     size = 56,
     shrink = 0.03,
     blur = 4,
+    scrollRef,
+    tabIndex,
     className = "",
     role,
     ariaLabel,
@@ -33,6 +38,16 @@ export function ScrollFade({
     const leftEdgeRef = useRef<HTMLDivElement | null>(null);
     const rightEdgeRef = useRef<HTMLDivElement | null>(null);
     const scrollRafRef = useRef<number>(0);
+
+    const setViewportElement = useCallback(
+        (node: HTMLDivElement | null) => {
+            viewportRef.current = node;
+            if (scrollRef) {
+                scrollRef.current = node;
+            }
+        },
+        [scrollRef],
+    );
 
     const syncFade = useCallback(() => {
         const viewport = viewportRef.current;
@@ -238,10 +253,11 @@ export function ScrollFade({
             style={rootStyle}
         >
             <div
-                ref={viewportRef}
+                ref={setViewportElement}
                 className="ui-scroll-fade"
                 role={role}
                 aria-label={ariaLabel}
+                tabIndex={tabIndex}
                 onClick={(event) => {
                     if (
                         event.target instanceof Element &&

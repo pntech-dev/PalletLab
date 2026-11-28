@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Info } from "lucide-react";
 import { Scrollbar } from "./Scrollbar";
+import { ScrollFade } from "./ScrollFade";
 import lengthIcon from "../assets/summary/length.svg";
 import widthIcon from "../assets/summary/width.svg";
 import heightIcon from "../assets/summary/height.svg";
@@ -100,18 +101,14 @@ export function PalletSummary({
                     <h2>Материалы</h2>
                     <span>{detailCount(total)}</span>
                 </header>
-                <div
-                    ref={detailsScrollRef}
-                    className="pallet-details-scroll"
+                <ScrollFade
+                    scrollRef={detailsScrollRef}
+                    className="pallet-details-scroll-fade"
+                    size={56}
+                    shrink={0.03}
+                    blur={4}
                     tabIndex={0}
-                    aria-label="Список материалов поддона"
-                    onWheel={(event) => {
-                        const el = event.currentTarget;
-                        if (el.scrollWidth <= el.clientWidth + 1) return;
-                        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-                            el.scrollLeft += event.deltaY;
-                        }
-                    }}
+                    ariaLabel="Список материалов поддона"
                 >
                     {details.map((detail) => (
                         <div
@@ -129,7 +126,7 @@ export function PalletSummary({
                             </div>
                         </div>
                     ))}
-                </div>
+                </ScrollFade>
                 <Scrollbar
                     orientation="horizontal"
                     targetRef={detailsScrollRef}

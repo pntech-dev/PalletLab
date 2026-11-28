@@ -18,6 +18,7 @@ import { Combobox } from "./design/Combobox";
 import { MessageBox } from "./design/MessageBox";
 import { Scrollbar } from "./design/Scrollbar";
 import { Slider } from "./design/Slider";
+import { ModelTransparencyPreview } from "./design/ModelTransparencyPreview";
 import { Tooltip } from "./design/Tooltip";
 import type { AppSettings } from "./appSettings";
 import type { SolidWorksOptions, UpdateStatus } from "./App";
@@ -809,6 +810,11 @@ export function SettingsDialog({
                                                 {draft.modelTransparency}%
                                             </output>
                                         </label>
+                                        <ModelTransparencyPreview
+                                            transparency={
+                                                draft.modelTransparency
+                                            }
+                                        />
                                     </section>
                                 </div>
                             )}
