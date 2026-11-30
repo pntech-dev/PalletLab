@@ -6,6 +6,7 @@ import { Html } from "@react-three/drei/web/Html";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
     CanvasTexture,
+    DoubleSide,
     LinearFilter,
     MathUtils,
     PerspectiveCamera,
@@ -40,6 +41,7 @@ import {
 import { ViewportTip } from "./design/ViewportTip";
 import { placeViewportHint, type Rect } from "./viewportHintPlacement";
 import { betweenFaces, referenceFaceFromNormal } from "./manualBeamBetween";
+import { reflectSceneBounds, reflectScenePoint } from "./viewportCoordinates";
 export type { StepModelGeometry as StepModelSnapshot } from "./stepModelGeometry";
 
 const StepModelViewport = lazy(() => import("./StepModelViewport"));
@@ -98,7 +100,7 @@ function DirectionCompassUpdater({
     useFrame(({ camera }) => {
         const axes = [
             ["x", 1, 0, 0],
-            ["y", 0, 0, 1],
+            ["y", 0, 0, -1],
             ["z", 0, 1, 0],
         ] as const;
         for (const [name, x, y, z] of axes) {
@@ -384,18 +386,18 @@ function Camera({
             isometric: [
                 x + distance * 0.9,
                 y + distance * 0.675,
-                z + distance * 0.9,
+                z - distance * 0.9,
             ],
             // Do not place the camera exactly at the orbit pole. At the pole an
             // orbit has no horizontal direction, so a left-drag can appear locked to
             // one axis. This remains visually a top view while preserving full orbit.
-            top: [x, y + distance * 1.35, z + distance * 0.08],
+            top: [x, y + distance * 1.35, z - distance * 0.08],
             // Keep the eye level with the pallet centre for a true end elevation.
             // The frontend's mapped axes put the longitudinal view on world Z.
-            front: [x, y, z + distance],
+            front: [x, y, z - distance],
             side: [x + distance, y, z],
         };
-        if (preset === "top") camera.up.set(0, 0, -1);
+        if (preset === "top") camera.up.set(0, 0, 1);
         else camera.up.set(0, 1, 0);
         camera.position.set(...positions[preset]);
         camera.lookAt(x, y, z);
@@ -681,6 +683,7 @@ export default function PalletViewport({
     manualSection,
     manualReference,
     manualSecondReference,
+    manualFaceMode = false,
     manualBetweenMode = false,
     manualDistance = 0,
     manualHud,
@@ -739,6 +742,7 @@ export default function PalletViewport({
     manualSection?: ManualBeamSection;
     manualReference?: ManualReference | null;
     manualSecondReference?: ManualReference | null;
+    manualFaceMode?: boolean;
     manualBetweenMode?: boolean;
     manualDistance?: number;
     manualHud?: ReactNode;
@@ -1146,10 +1150,10 @@ export default function PalletViewport({
     }, [hasHint]);
     const [hoveredBeam, setHoveredBeam] = useState<string | null>(null);
     const [hoveredFace, setHoveredFace] = useState<ManualReference | null>(null);
-    const selectingBetweenFaces = insertionMode && manualBetweenMode && manualSupports.length === 2;
+    const selectingReferenceFace = insertionMode && (manualFaceMode || manualBetweenMode) && manualSupports.length === 2;
     useEffect(() => {
         setHoveredFace(null);
-    }, [selectingBetweenFaces, manualReference, manualSecondReference]);
+    }, [selectingReferenceFace, manualFaceMode, manualBetweenMode, manualReference, manualSecondReference]);
     const [zoomPercent, setZoomPercent] = useState(100);
     const [showDetails, setShowDetails] = useState(false);
     const [modelVisible, setModelVisible] = useState(true);
@@ -1269,6 +1273,7 @@ export default function PalletViewport({
             max: max as [number, number, number],
         };
     }, [beams, stepModel]);
+    const viewportBounds = useMemo(() => reflectSceneBounds(bounds), [bounds]);
     const grid = useMemo(() => {
         const section = 0.5;
         const size = Math.max(
@@ -1475,11 +1480,11 @@ export default function PalletViewport({
                 <Camera
                     preset={preset}
                     presetRequest={presetRequest}
-                    bounds={bounds}
+                    bounds={viewportBounds}
                 />
                 <FitCamera
                     fitRequest={fitRequest}
-                    bounds={bounds}
+                    bounds={viewportBounds}
                     visibleRightInset={visibleRightInset}
                     visibleBottomInset={visibleBottomInset}
                 />
@@ -1496,6 +1501,9 @@ export default function PalletViewport({
                     intensity={2}
                     castShadow
                 />
+                {/* Preserve stored coordinates while displaying the complete scene
+                    in a right-handed basis. */}
+                <group scale={[1, 1, -1]}>
                 {showDetails && gridVisible ? (
                     <gridHelper
                         args={[grid.size, grid.divisions, "#aab9c1", "#d9e1e5"]}
@@ -1517,11 +1525,11 @@ export default function PalletViewport({
                                   ]}
                                   onClick={(event) => {
                                       event.stopPropagation();
-                                      const point: ViewportPoint = [
+                                      const point = reflectScenePoint([
                                           event.point.x,
                                           event.point.y,
                                           event.point.z,
-                                      ];
+                                      ]);
                                       const normal = event.face?.normal;
                                       onToggleBeam(
                                           beam,
@@ -1540,7 +1548,7 @@ export default function PalletViewport({
                                       }
                                   }}
                                   onPointerMove={(event) => {
-                                      if (!selectingBetweenFaces) return;
+                                      if (!selectingReferenceFace) return;
                                       event.stopPropagation();
                                       const normal = event.face?.normal;
                                       const face = referenceFaceFromNormal(
@@ -1603,7 +1611,7 @@ export default function PalletViewport({
                 {showDetails && showPallet && manualSecondReference ? (
                     <BeamFaceOverlay reference={manualSecondReference} />
                 ) : null}
-                {showDetails && showPallet && selectingBetweenFaces && hoveredFace &&
+                {showDetails && showPallet && selectingReferenceFace && hoveredFace &&
                 ![manualReference, manualSecondReference].some(reference =>
                     reference?.beam.layerId === hoveredFace.beam.layerId &&
                     reference.beam.layerIndex === hoveredFace.beam.layerIndex &&
@@ -1772,15 +1780,18 @@ export default function PalletViewport({
                                       points={[startExtension, start]}
                                       color={dimensionColor}
                                       lineWidth={1}
+                                      side={DoubleSide}
                                   />
                                   <Line
                                       points={[endExtension, end]}
                                       color={dimensionColor}
                                       lineWidth={1}
+                                      side={DoubleSide}
                                   />
                                   <Line
                                       points={[start, end]}
                                       color={dimensionColor}
+                                      side={DoubleSide}
                                       lineWidth={
                                           isHovered
                                               ? 3
@@ -1793,11 +1804,13 @@ export default function PalletViewport({
                                       points={arrow(start, 1)}
                                       color={dimensionColor}
                                       lineWidth={1.5}
+                                      side={DoubleSide}
                                   />
                                   <Line
                                       points={arrow(end, -1)}
                                       color={dimensionColor}
                                       lineWidth={1.5}
+                                      side={DoubleSide}
                                   />
                                   {dimensionEditing && dimension.editable ? (
                                       <DimensionHitArea
@@ -1845,7 +1858,6 @@ export default function PalletViewport({
                         {sectionHud}
                     </Html>
                 ) : null}
-                <ViewportOrbitControls key={preset} bounds={bounds} />
                 {stepModel && modelVisible && modelTransparency < 100 ? (
                     <Suspense fallback={null}>
                         <StepModelViewport
@@ -1860,6 +1872,8 @@ export default function PalletViewport({
                         />
                     </Suspense>
                 ) : null}
+                </group>
+                <ViewportOrbitControls key={preset} bounds={viewportBounds} />
             </Canvas>
             <div className="viewport-navigation-guide">
                 <svg

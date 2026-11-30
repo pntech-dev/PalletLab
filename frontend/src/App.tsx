@@ -5383,6 +5383,9 @@ export function App() {
                                                     ? manualSecondReference
                                                     : null
                                             }
+                                            manualFaceMode={
+                                                manualReferenceMode === "face"
+                                            }
                                             manualBetweenMode={
                                                 manualReferenceMode ===
                                                 "between"
