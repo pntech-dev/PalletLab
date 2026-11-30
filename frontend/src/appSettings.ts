@@ -13,6 +13,7 @@ export type AppSettings = {
     modelTransparency: number;
     checkUpdates: boolean;
     exportDirectory: string;
+    cacheLimitMb: number;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     modelTransparency: 80,
     checkUpdates: true,
     exportDirectory: "",
+    cacheLimitMb: 5000,
 };
 
 export function projectWithDefaults(

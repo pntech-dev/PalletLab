@@ -9,6 +9,7 @@ import {
     Check,
     WandSparkles,
     Keyboard,
+    Database,
 } from "lucide-react";
 import { SegmentedControl } from "./design/SegmentedControl";
 import { Button } from "./design/Button";
@@ -25,7 +26,7 @@ import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, shortcutFromEvent, type Co
 import type { AppSettings } from "./appSettings";
 import type { SolidWorksOptions, UpdateStatus } from "./App";
 
-type Section = "general" | "view" | "cad" | "hotkeys" | "about";
+type Section = "general" | "view" | "cad" | "hotkeys" | "storage" | "about";
 
 const SECTIONS: { id: Section; title: string; description: string }[] = [
     {
@@ -44,13 +45,20 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
         description: "Шаблоны файлов для экспорта поддона и его деталей",
     },
     { id: "hotkeys", title: "Горячие клавиши", description: "Настройте сочетания для быстрых действий." },
+    { id: "storage", title: "Память и кеш", description: "Использование дискового пространства и размер кеша моделей." },
     {
         id: "about",
         title: "О программе",
         description: "Pallet Lab — приложение для проектирования поддонов",
     },
 ];
-const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, hotkeys: Keyboard, about: Info };
+const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, hotkeys: Keyboard, storage: Database, about: Info };
+
+function formatStorage(bytes: number): string {
+    if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} КБ`;
+    if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} МБ`;
+    return `${(bytes / 1_000_000_000).toFixed(2)} ГБ`;
+}
 
 export function SettingsDialog({
     version,
@@ -427,6 +435,9 @@ export function SettingsDialog({
             setError("Период автосохранения должен быть от 1 до 1440 минут.");
             return;
         }
+        if (!Number.isInteger(draft.cacheLimitMb) || draft.cacheLimitMb < 100 || draft.cacheLimitMb > 50000) {
+            setActive("storage"); setError("Лимит кеша должен быть от 100 до 50 000 МБ."); return;
+        }
         const cadChanged = JSON.stringify(cadDraft) !== initialCad.current;
         if (
             cadChanged &&
@@ -468,6 +479,18 @@ export function SettingsDialog({
         }
     };
     const [active, setActive] = useState<Section>(initialSection);
+    const [storage, setStorage] = useState<{ application: number; cache: number; logs: number; other: number } | null>(null);
+    const [storageError, setStorageError] = useState(false);
+    useEffect(() => {
+        if (active !== "storage") return;
+        let cancelled = false;
+        const api = window.pywebview?.api;
+        if (!api?.storage_usage) { setStorageError(true); return; }
+        setStorageError(false);
+        void api.storage_usage().then(value => { if (!cancelled) setStorage(value); })
+            .catch(() => { if (!cancelled) setStorageError(true); });
+        return () => { cancelled = true; };
+    }, [active]);
     const dialog = useRef<HTMLElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const [scrollEdges, setScrollEdges] = useState({ top: 0, bottom: 0 });
@@ -618,6 +641,24 @@ export function SettingsDialog({
                             className="settings-content settings-content--standard"
                         >
 
+                            {active === "storage" && (
+                                <div className="settings-standard-groups storage-settings">
+                                    <section className="settings-group storage-group">
+                                        <div className="storage-heading"><h4>Занято приложением</h4><strong>{storage ? formatStorage(Object.values(storage).reduce((a, b) => a + b, 0)) : "—"}</strong></div>
+                                        {storageError ? <p role="alert">Не удалось получить сведения о памяти.</p> : !storage ? <p>Подсчитываем занятое место…</p> : <>
+                                            <div className="storage-bar" aria-hidden="true">{(["cache", "logs", "other", "application"] as const).map(key => <span key={key} className={`storage-bar-${key}`} style={{ flexGrow: storage[key] }} />)}</div>
+                                            <div className="storage-legend">{([ ["cache", "Кеш"], ["logs", "Журналы"], ["other", "Данные"], ["application", "Приложение"] ] as const).map(([key, label]) => <div key={key}><span className={`storage-dot storage-bar-${key}`} /><span>{label}<strong>{formatStorage(storage[key])}</strong></span></div>)}</div>
+                                        </>}
+                                        <p className="storage-note">Учитываются файлы приложения и его локальные данные. В режиме разработки размер приложения не рассчитывается.</p>
+                                    </section>
+                                    <section className="settings-group storage-group">
+                                        <h4>Лимит кеша</h4>
+                                        <p>Кеш ускоряет повторное открытие STEP-моделей. При превышении лимита старые файлы удаляются автоматически.</p>
+                                        <label className="storage-limit">Максимальный размер кеша, МБ<input type="number" min="100" max="50000" step="100" value={draft.cacheLimitMb} onChange={event => setDraft({ ...draft, cacheLimitMb: Number(event.target.value) })} /></label>
+                                        <p className="storage-note">От 100 до 50 000 МБ. Лимит применяется после сохранения настроек.</p>
+                                    </section>
+                                </div>
+                            )}
                             {active === "hotkeys" && (
                                 <div className="hotkeys-settings">
                                     {["Проект", "Редактирование", "Вид и навигация"].map(group => {
@@ -1504,7 +1545,7 @@ export function SettingsDialog({
                             ariaLabel="Прокрутка раздела настроек"
                         />
                     </div>
-                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)." : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам."}</p>
+                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)." : active === "storage" ? "Изменения вступят в силу после сохранения настроек." : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам."}</p>
                     </div>
                 </div>
                 <footer className="modal-actions settings-footer">

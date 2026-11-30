@@ -401,6 +401,7 @@ declare global {
                 ) => Promise<CommandResponse>;
                 default_project: () => Promise<object>;
                 application_settings: () => Promise<AppSettings>;
+                storage_usage: () => Promise<{ application: number; cache: number; logs: number; other: number }>;
                 recovery_project: () => Promise<Project | null>;
                 save_recovery_project: (
                     project: Project,

@@ -160,18 +160,22 @@ class WebApplicationApi:
     def clear_recovery_project(self) -> dict[str, bool]:
         return {"ok": self._settings.clear_recovery_project()}
 
+    def storage_usage(self) -> dict[str, int]:
+        from palletlab.core.storage import storage_usage
+        return storage_usage()
+
     def application_settings(self) -> dict[str, object]:
         return self._settings.application_settings()
 
     def save_application_settings(self, settings: object) -> dict[str, object]:
-        return {"ok": True} if self._settings.save_application_settings(settings) else {
-            "ok": False, "error": "Не удалось сохранить настройки программы."
-        }
+        return self.save_program_settings(settings, None)
 
     def save_program_settings(self, settings: object, solidworks: object) -> dict[str, object]:
-        return {"ok": True} if self._settings.save_program_settings(settings, solidworks) else {
-            "ok": False, "error": "Не удалось сохранить настройки программы."
-        }
+        if not self._settings.save_program_settings(settings, solidworks):
+            return {"ok": False, "error": "Не удалось сохранить настройки программы."}
+        from palletlab.core.storage import prune_cache
+        prune_cache()
+        return {"ok": True}
 
     def default_project(self) -> dict[str, Any]:
         """Provide the temporary frontend with a valid starting project."""
@@ -438,7 +442,7 @@ class _WebSettings:
     _DEFAULTS: dict[str, object] = {
         "rounding": "50", "autosaveEnabled": True, "autosaveMinutes": 1,
         "showDimensions": True, "showGrid": True, "camera": "isometric",
-        "modelTransparency": 80, "checkUpdates": True,
+        "modelTransparency": 80, "checkUpdates": True, "cacheLimitMb": 5000,
     }
 
     @staticmethod
@@ -458,7 +462,9 @@ class _WebSettings:
                 and isinstance(value.get("exportDirectory", ""), str)
                 and all(type(value.get(key)) is bool for key in ("autosaveEnabled", "showDimensions", "showGrid", "checkUpdates"))
                 and type(value.get("autosaveMinutes")) is int and 1 <= value["autosaveMinutes"] <= 1440
-                and type(transparency) is int and 0 <= transparency <= 100)
+                and type(transparency) is int and 0 <= transparency <= 100
+                and type(value.get("cacheLimitMb", 5000)) is int
+                and 100 <= value.get("cacheLimitMb", 5000) <= 50000)
 
     def application_settings(self) -> dict[str, object]:
         with self._lock:
@@ -494,7 +500,7 @@ class _WebSettings:
                     payload = {}
                 if not isinstance(payload, dict):
                     payload = {}
-                payload["application"] = {key: value[key] for key in self._DEFAULTS}
+                payload["application"] = {key: value.get(key, default) for key, default in self._DEFAULTS.items()}
                 payload["application"]["exportDirectory"] = value.get("exportDirectory", self._desktop_directory())
                 if isinstance(value.get("shortcuts"), dict):
                     payload["application"]["shortcuts"] = value["shortcuts"]

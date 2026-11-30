@@ -13,6 +13,7 @@ import numpy as np
 import pyvista as pv
 
 from palletlab.core.models import DirectionInput
+from palletlab.core.storage import prune_cache
 
 try:
     from OCP.BRep import BRep_Tool
@@ -98,7 +99,7 @@ def _prune_cache(directory: Path) -> None:
         total = sum(entry.stat().st_size for entry in entries)
         for position, entry in enumerate(entries):
             if (not entry.name.startswith(f"step-view-v{CACHE_VERSION}-")
-                    or position >= CACHE_MAX_FILES or total > CACHE_MAX_BYTES):
+                    or position >= CACHE_MAX_FILES):
                 size = entry.stat().st_size
                 _discard_cache(entry)
                 total -= size
@@ -166,6 +167,7 @@ def _save_cached_model(model: ImportedStepModel) -> None:
         )
         temporary.replace(path)
         _prune_cache(path.parent)
+        prune_cache()
     except OSError:
         # Caching is only an acceleration. A read-only profile must not stop import.
         return

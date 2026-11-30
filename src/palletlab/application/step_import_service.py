@@ -356,6 +356,8 @@ def _write_model_asset(model: Any) -> dict[str, Any]:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
     _prune_web_assets(directory)
+    from palletlab.core.storage import prune_cache
+    prune_cache(protected=path)
     return {
         "path": str(path),
         "metrics": {

@@ -3707,3 +3707,38 @@ input[type="number"]::-webkit-outer-spin-button {
 .settings-scroll-edge.is-top span { top: 0; mask-image: linear-gradient(to top, transparent, #000); -webkit-mask-image: linear-gradient(to top, transparent, #000); }
 .settings-scroll-edge.is-bottom span { bottom: 0; mask-image: linear-gradient(to bottom, transparent, #000); -webkit-mask-image: linear-gradient(to bottom, transparent, #000); }
 @media (prefers-reduced-motion: reduce) { .settings-scroll-edge { display: none; } }
+
+
+/* The storage screen uses the same open groups and fields as the other settings. */
+.storage-heading { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+.storage-heading strong { color: var(--text-primary); font-size: 20px; font-weight: 600; }
+.storage-group p { margin: 0; }
+.storage-bar { display: flex; gap: 2px; height: 16px; overflow: hidden; border-radius: 8px; background: var(--color-neutral-200); }
+.storage-bar span { flex-basis: 0; min-width: 0; }
+.storage-bar-cache { background: var(--color-blue-600); }
+.storage-bar-logs { background: var(--color-neutral-500); }
+.storage-bar-other { background: var(--color-neutral-400); }
+.storage-bar-application { background: var(--color-neutral-300); }
+.storage-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-2); }
+.storage-legend > div { display: flex; gap: var(--space-2); min-width: 0; color: var(--text-muted); font-size: var(--font-size-caption); }
+.storage-legend strong { display: block; margin-top: var(--space-1); color: var(--text-primary); font-size: var(--font-size-body); }
+.storage-dot { flex: 0 0 12px; height: 12px; border-radius: 3px; margin-top: 2px; }
+.settings-group > .storage-limit { max-width: 264px; }
+.settings-group .storage-note { font-size: var(--font-size-caption); }
+@media (max-width: 700px) { .storage-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Custom database motion: the stacked lines settle in sequence. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-database :is(ellipse, path) {
+        animation: settings-database-settle 600ms ease-in-out;
+        transform-box: fill-box;
+        transform-origin: center;
+    }
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-database path:nth-of-type(2) { animation-delay: 60ms; }
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-database path:nth-of-type(3) { animation-delay: 120ms; }
+}
+@keyframes settings-database-settle {
+    0%, 100% { transform: translateY(0); }
+    40% { transform: translateY(-2px); }
+    70% { transform: translateY(1px); }
+}
