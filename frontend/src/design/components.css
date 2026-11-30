@@ -530,24 +530,29 @@ progress {
 }
 /* Animations adapted from Lucide Animated; see lucide-animated.LICENSE. */
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .app-header button:not(:disabled):hover .header-icon--folder-open path {
+    .app-header
+        button:not(:disabled).is-icon-animating
+        .header-icon--folder-open
+        path {
         transform-box: view-box;
         transform-origin: center;
         animation: header-folder-open 600ms ease-in-out;
     }
     .app-header
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .header-icon--folder-input
         path:nth-of-type(n + 2) {
         animation: header-folder-input 500ms ease;
     }
     .app-header
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .header-icon--folder-output
         path:nth-of-type(n + 2) {
         animation: header-folder-output 500ms ease;
     }
-    .app-header button:not(:disabled):hover .header-icon--save {
+    .app-header
+        button:not(:disabled).is-icon-animating
+        .header-icon--save {
         animation: header-save 500ms ease-in-out;
     }
     .header-icon--save-pen path {
@@ -555,18 +560,20 @@ progress {
         transform-origin: center;
     }
     .app-header
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .header-icon--save-pen
         path:not(:nth-of-type(2)) {
         animation: header-save-disk 550ms ease-in-out;
     }
     .app-header
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .header-icon--save-pen
         path:nth-of-type(2) {
         animation: header-save-pencil 550ms ease-in-out;
     }
-    .app-header button:not(:disabled):hover .header-icon--settings {
+    .app-header
+        button:not(:disabled).is-icon-animating
+        .header-icon--settings {
         animation: viewport-plus 600ms ease-in-out;
     }
 }
@@ -1095,32 +1102,42 @@ button.viewport-toolbar-btn:disabled {
 }
 /* Viewport actions: Lucide Animated motions and matching project-specific motions. */
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .viewport button:not(:disabled):hover .lucide-undo path:first-of-type {
+    .viewport
+        button:not(:disabled).is-icon-animating
+        .lucide-undo
+        path:first-of-type {
         transform-box: view-box;
         transform-origin: center;
         animation: viewport-undo 600ms ease-in-out;
     }
-    .viewport button:not(:disabled):hover .lucide-redo path:first-of-type {
+    .viewport
+        button:not(:disabled).is-icon-animating
+        .lucide-redo
+        path:first-of-type {
         transform-box: view-box;
         transform-origin: center;
         animation: viewport-redo 600ms ease-in-out;
     }
-    .viewport-toolbar-bar button:not(:disabled):hover .lucide-plus,
-    .viewport-toolbar-unified button:not(:disabled):hover .lucide-plus {
+    .viewport-toolbar-bar
+        button:not(:disabled).is-icon-animating
+        .lucide-plus,
+    .viewport-toolbar-unified
+        button:not(:disabled).is-icon-animating
+        .lucide-plus {
         animation: viewport-plus 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-layers-plus
         path:first-of-type {
         animation: viewport-layer 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-layers-plus
         path:nth-of-type(2),
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-layers-plus
         path:nth-of-type(3) {
         transform-box: fill-box;
@@ -1128,19 +1145,19 @@ button.viewport-toolbar-btn:disabled {
         animation: viewport-icon-pop 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         :is(.lucide-trash, .lucide-trash-2)
         path:nth-of-type(n + 4) {
         animation: viewport-trash-lid 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-square-dimensions
         path:first-of-type {
         animation: viewport-top-left 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-square-dimensions
         path:last-of-type {
         animation: viewport-bottom-right 600ms ease-in-out;
@@ -1150,92 +1167,99 @@ button.viewport-toolbar-btn:disabled {
         transform-origin: center;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-ruler-dimension-line
         path:nth-of-type(4) {
         animation: viewport-dimension-start 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-ruler-dimension-line
         path:nth-of-type(5) {
         animation: viewport-dimension-line 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-ruler-dimension-line
         path:nth-of-type(6) {
         animation: viewport-dimension-end 600ms ease-in-out;
     }
-    .viewport button:not(:disabled):hover .viewport-toolbar-chevron path {
+    .viewport
+        button:not(:disabled).is-icon-animating
+        .viewport-toolbar-chevron
+        path {
         animation: viewport-chevron-right 500ms ease-in-out;
     }
     .viewport
-        button.ui-combobox-trigger:not(:disabled):hover
+        button.ui-combobox-trigger:not(:disabled).is-icon-animating
         .ui-combobox-arrow
         path {
         animation: settings-chevron 500ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-maximize-2
         path:nth-of-type(-n + 2),
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-minimize-2
         path:nth-of-type(n + 3) {
         animation: viewport-top-right 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-maximize-2
         path:nth-of-type(n + 3),
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-minimize-2
         path:nth-of-type(-n + 2) {
         animation: viewport-bottom-left 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-settings-2
         circle:first-of-type {
         animation: viewport-setting-right 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-settings-2
         circle:last-of-type {
         animation: viewport-setting-left 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-scan-square
         path:nth-of-type(1) {
         animation: viewport-top-left 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-scan-square
         path:nth-of-type(2) {
         animation: viewport-top-right 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-scan-square
         path:nth-of-type(3) {
         animation: viewport-bottom-right 600ms ease-in-out;
     }
     .viewport
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-scan-square
         path:nth-of-type(4) {
         animation: viewport-bottom-left 600ms ease-in-out;
     }
-    .viewport-zoom-control button:not(:disabled):hover .lucide-plus {
+    .viewport-zoom-control
+        button:not(:disabled).is-icon-animating
+        .lucide-plus {
         animation: viewport-zoom-in 500ms ease-in-out;
     }
-    .viewport-zoom-control button:not(:disabled):hover .lucide-minus {
+    .viewport-zoom-control
+        button:not(:disabled).is-icon-animating
+        .lucide-minus {
         animation: viewport-zoom-out 500ms ease-in-out;
     }
 }
@@ -1902,10 +1926,10 @@ fieldset {
 }
 /* Settings icon animations adapted from Lucide Animated; see lucide-animated.LICENSE. */
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .settings-nav button:not(:disabled):hover .lucide-settings {
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-settings {
         animation: viewport-plus 600ms ease-in-out;
     }
-    .settings-nav button:not(:disabled):hover .lucide-info path {
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-info path {
         animation: settings-info-bounce 600ms ease-in-out;
     }
     .settings-nav .lucide-angle path:nth-of-type(2) {
@@ -1913,12 +1937,12 @@ fieldset {
         transform-origin: 3px 21px;
     }
     .settings-nav
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-angle
         path:nth-of-type(2) {
         animation: settings-angle-sweep 650ms ease-in-out;
     }
-    .settings-nav button:not(:disabled):hover .lucide-box {
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-box {
         transform-origin: 50% 90%;
         animation: settings-box-rock 800ms ease-in-out;
     }
@@ -1938,19 +1962,19 @@ fieldset {
         transform: translate(2px, 2px);
     }
     .settings-modal
-        .ui-combobox-trigger:not(:disabled):hover
+        .ui-combobox-trigger:not(:disabled).is-icon-animating
         .ui-combobox-arrow
         path {
         animation: settings-chevron 500ms ease;
     }
     .settings-modal
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-wand-sparkles
         path:nth-of-type(-n + 2) {
         animation: settings-pencil 650ms ease-in-out;
     }
     .settings-modal
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-wand-sparkles
         path:nth-of-type(n + 3) {
         animation: settings-sparkle 650ms ease-in-out;
@@ -3268,7 +3292,7 @@ button.layer-lock-indicator {
     gap: var(--space-4);
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .editor-panel button:not(:disabled):hover .lucide-plus {
+    .editor-panel button:not(:disabled).is-icon-animating .lucide-plus {
         animation: viewport-plus 600ms ease-in-out;
     }
     .editor-panel .layer-toolbar .lucide-copy :is(rect, path) {
@@ -3281,29 +3305,35 @@ button.layer-lock-indicator {
         transform: translate(2px, 2px);
     }
     .editor-panel
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         :is(.lucide-lock-keyhole, .lucide-lock-keyhole-open) {
         animation: editor-lock 700ms ease-in-out;
     }
     .editor-panel
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         :is(.lucide-trash, .lucide-trash-2)
         path:nth-of-type(n + 4) {
         animation: viewport-trash-lid 600ms ease-in-out;
     }
-    .editor-panel button:not(:disabled):hover .lucide-eye {
+    .editor-panel button:not(:disabled).is-icon-animating .lucide-eye {
         animation: editor-eye-blink 400ms ease-in-out;
     }
     .editor-panel
-        button:not(:disabled):hover
+        button:not(:disabled).is-icon-animating
         .lucide-eye-off
         path:last-of-type {
         animation: editor-eye-slash 600ms ease-in-out;
     }
-    .editor-panel button:not(:disabled):hover .lucide-chevron-down path {
+    .editor-panel
+        button:not(:disabled).is-icon-animating
+        .lucide-chevron-down
+        path {
         animation: settings-chevron 500ms ease-in-out;
     }
-    .editor-panel .layer-drag-handle:hover .lucide-grip-vertical circle {
+    .editor-panel
+        .layer-drag-handle.is-icon-animating
+        .lucide-grip-vertical
+        circle {
         transform-box: fill-box;
         transform-origin: center;
         animation: editor-grip 600ms ease-in-out;

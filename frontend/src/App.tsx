@@ -56,6 +56,7 @@ import {
     TOOLBAR_EXPAND_SPRING,
 } from "./design/ExpandableLabel";
 import { Tooltip, TooltipProvider } from "./design/Tooltip";
+import { installIconHoverAnimations } from "./design/iconHoverAnimation";
 import { Hud, HudHint } from "./design/Hud";
 import { detailCount, PalletSummary } from "./design/PalletSummary";
 import { Scrollbar } from "./design/Scrollbar";
@@ -544,6 +545,7 @@ declare global {
 }
 
 export function App() {
+    useEffect(() => installIconHoverAnimations(), []);
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [settingsInitialSection, setSettingsInitialSection] = useState<
@@ -4120,7 +4122,7 @@ export function App() {
     );
 
     return (
-        <TooltipProvider delay={0}>
+        <TooltipProvider delay={350}>
             <main className="app-shell">
                 <header className="app-header">
                     <img className="app-brand" src={logo} alt="Pallet Lab" />
