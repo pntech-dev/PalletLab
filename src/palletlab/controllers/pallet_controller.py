@@ -10,6 +10,8 @@ from palletlab.core.calculator import (
     build_pallet,
     build_multilayer_pallet,
     calculate_direction,
+    direction_for_envelope,
+    direction_raw_size,
     delete_beams_input,
     insert_beam_input,
     set_beam_face_distance_input,
@@ -138,8 +140,12 @@ class PalletController:
             })
         try:
             definitions = []
+            envelope_sizes = {
+                axis: max((direction_raw_size(layer.direction) for layer in layers if layer.axis == axis), default=0.0)
+                for axis in ("length", "width")
+            }
             for layer in layers:
-                direction = calculate_direction(layer.direction)
+                direction = calculate_direction(direction_for_envelope(layer.direction, envelope_sizes[layer.axis]))
                 sections = tuple(
                     candidate_sections[(layer.layer_id, index)]
                     if (layer.layer_id, index) in candidate_sections
@@ -299,6 +305,9 @@ class PalletController:
         data = layer.direction if layer is not None else (self.state.input_for(slot.axis) if slot else None)
         if slot is None or result is None or data is None:
             return None
+        if layer is not None:
+            envelope = result.length_result if layer.axis == "length" else result.width_result
+            data = direction_for_envelope(data, envelope.raw_pallet_size)
         direction = calculate_direction(data)
         try:
             updated = insert_beam_input(data, direction, slot.after_beam_index, clear_gap)
@@ -355,9 +364,18 @@ class PalletController:
         data = layer.direction if layer is not None else self.state.input_for(layer_id)  # type: ignore[arg-type]
         if data is None:
             return None
+        if layer is not None:
+            envelope = result.length_result if layer.axis == "length" else result.width_result
+            data = direction_for_envelope(data, envelope.raw_pallet_size)
         direction = calculate_direction(data)
         try:
             updated = set_beam_face_distance_input(data, direction, beam_index, face_distance)
+            if layer is not None and beam_index == len(direction.beam_centers) - 1:
+                requested = calculate_direction(updated).pallet_size
+                other_sizes = [direction_raw_size(other.direction) for other in self.state.layers
+                               if other.axis == layer.axis and other.layer_id != layer_id]
+                if other_sizes and max(other_sizes) > requested + 1e-7:
+                    raise CalculationError("Размер определяется другим слоем. Сначала уменьшите его габарит.")
             # ``set_beam_face_distance_input`` changes a cumulative value into
             # several support spacings.  A positive cumulative value may still
             # put two support centres at one point.  Validate the complete
@@ -377,32 +395,8 @@ class PalletController:
         return layer_id, updated
 
     def _replace_distance_layer_inputs(self, layer_id: str, updated: DirectionInput) -> None:
-        """Keep every same-axis layer on the edited pallet envelope.
-
-        A stack may have several length (or width) layers.  Changing its final
-        dimension changes the envelope, so leaving the parallel layers at the
-        old size would make the next rebuild impossible.
-        """
-        layer = self._layer_for(layer_id)
-        if layer is None or not self.state.multi_layer_mode:
-            self._replace_layer_input(layer_id, updated)
-            return
-        target_raw_size = calculate_direction(updated).raw_pallet_size
-        replacements = {layer_id: updated}
-        for peer in self.state.layers:
-            if peer.layer_id == layer_id or peer.axis != layer.axis:
-                continue
-            peer_direction = calculate_direction(peer.direction)
-            synchronized = replace(
-                peer.direction,
-                last_support_to_edge=(
-                    peer.direction.last_support_to_edge + target_raw_size - peer_direction.raw_pallet_size
-                ),
-            )
-            calculate_direction(synchronized)
-            replacements[peer.layer_id] = synchronized
-        for identifier, data in replacements.items():
-            self._replace_layer_input(identifier, data)
+        """Edit only the selected layer; calculation supplies the common envelope."""
+        self._replace_layer_input(layer_id, updated)
 
     def clear_deletion_selection(self) -> None:
         self.state.selected_for_deletion = {"length": set(), "width": set()}
@@ -479,6 +473,9 @@ class PalletController:
                 data = layer.direction if layer is not None else self.state.input_for(layer_id)  # type: ignore[arg-type]
                 if data is None:
                     raise CalculationError("Выбранный слой больше не существует.")
+                if layer is not None:
+                    envelope = result.length_result if layer.axis == "length" else result.width_result
+                    data = direction_for_envelope(data, envelope.raw_pallet_size)
                 direction = calculate_direction(data)
                 updated = delete_beams_input(data, direction, indices)
                 updated_inputs[layer_id] = updated
@@ -758,13 +755,13 @@ class PalletController:
             first = source.get(item.first_support)
             second = source.get(item.second_support)
             if first is None or second is None or first.orientation != second.orientation:
-                continue
+                raise CalculationError("Нельзя изменить опоры: от них зависит ручной брус. Сначала измените или удалите его.")
             reference = source.get(item.reference_support) if item.reference_support else None
             second_reference = source.get(item.second_reference_support) if item.second_reference_support else None
             if item.reference_support is not None and reference is None:
-                continue
+                raise CalculationError("Опорная грань ручного бруса больше не существует.")
             if item.second_reference_support is not None and second_reference is None:
-                continue
+                raise CalculationError("Опорная грань ручного бруса больше не существует.")
             if reference is not None and second_reference is not None:
                 first_pos = self._reference_face_coordinate(reference, item.reference_face)
                 second_pos = self._reference_face_coordinate(second_reference, item.second_reference_face)
@@ -811,6 +808,14 @@ class PalletController:
                     end - start, item.section.width, item.section.height,
                     "length", item.beam_id, 0,
                 )
+            if (added.x - added.size_x / 2 < -1e-7 or added.x + added.size_x / 2 > result.pallet_length + 1e-7
+                    or added.y - added.size_y / 2 < -1e-7 or added.y + added.size_y / 2 > result.pallet_width + 1e-7):
+                raise CalculationError("Ручной брус должен находиться в пределах поддона.")
+            for other in (*result.beams_3d, *extras):
+                if (abs(added.x - other.x) < (added.size_x + other.size_x) / 2 - 1e-7
+                        and abs(added.y - other.y) < (added.size_y + other.size_y) / 2 - 1e-7
+                        and abs(added.z - other.z) < (added.size_z + other.size_z) / 2 - 1e-7):
+                    raise CalculationError("Ручной брус пересекается с другим брусом.")
             # Resolve user beams in creation order.  This lets a later beam
             # use the side face of an earlier manually added one as its
             # reference, just like it can use an original pallet beam.

@@ -430,50 +430,43 @@ def _support_frame_mesh(source: pv.PolyData, frame: tuple[np.ndarray, np.ndarray
     return transformed
 
 
-def _coalesced_beam_positions(values: list[float], tolerance: float, beam_width: float) -> tuple[float, ...]:
-    """Choose non-overlapping beam centres for nearby support-face centres.
+def _coalesced_beam_positions(
+    values: list[float], tolerance: float, beam_width: float,
+    extents: list[tuple[float, float]] | None = None,
+) -> tuple[float, ...]:
+    """Maximise covered support faces, then favour evenly distributed beams.
 
-    Faces sharing a coordinate (within the STEP tolerance) represent several
-    feet that one beam can carry.  If two candidate beams would overlap, keep
-    the one carrying more feet.  With equal coverage the later candidate is
-    farther from the already accepted beam on its left, which leaves the more
-    useful clear span for subsequent beams.
+    Candidates remain centred on actual support coordinates.  Projected face
+    intervals determine contact; absent mesh data, only a support centre can
+    establish contact.  Dynamic programming counts each face once, even if
+    a broad face overlaps several non-intersecting beams.
     """
     if not values:
         return ()
-    values.sort()
-    candidates: list[tuple[float, int]] = []
-    cluster: list[float] = [values[0]]
-    for value in values[1:]:
-        if value - cluster[-1] <= tolerance:
-            cluster.append(value)
-        else:
-            candidates.append((sum(cluster) / len(cluster), len(cluster)))
-            cluster = [value]
-    candidates.append((sum(cluster) / len(cluster), len(cluster)))
-
-    # Production coordinates are whole millimetres.  Merge candidates that
-    # collapse to the same manufactured centre before resolving collisions.
-    snapped: list[tuple[float, int]] = []
-    for position, coverage in candidates:
-        centre = float(math.floor(position + 0.5))
-        if snapped and centre == snapped[-1][0]:
-            previous_centre, previous_coverage = snapped[-1]
-            snapped[-1] = (previous_centre, previous_coverage + coverage)
-        else:
-            snapped.append((centre, coverage))
-
-    selected: list[tuple[float, int]] = []
-    for candidate in snapped:
-        if not selected or candidate[0] - selected[-1][0] >= beam_width - tolerance:
-            selected.append(candidate)
-            continue
-        previous = selected[-1]
-        # In a tie replace the right candidate: it maximises the distance from
-        # the preceding accepted beam and avoids arbitrary result changes.
-        if candidate[1] >= previous[1]:
-            selected[-1] = candidate
-    return tuple(position for position, _coverage in selected)
+    candidates = sorted(set(values))
+    intervals = extents if extents is not None else [(value, value) for value in values]
+    contact_epsilon = min(tolerance, 1e-7)
+    coverage = [sum(1 << i for i, (low, high) in enumerate(intervals)
+                    if low < center + beam_width / 2 - contact_epsilon
+                    and high > center - beam_width / 2 + contact_epsilon)
+                for center in candidates]
+    # For interval-shaped projections a face covered by two selected beams
+    # also covers every candidate between them, so the previous mask suffices.
+    best: list[tuple[int, float, tuple[float, ...]]] = []
+    for i, center in enumerate(candidates):
+        current = (coverage[i].bit_count(), -(center - candidates[0]) ** 2, (center,))
+        for j in range(i):
+            if center - candidates[j] < beam_width - 1e-7:
+                continue
+            previous = best[j]
+            choice = (previous[0] + (coverage[i] & ~coverage[j]).bit_count(),
+                      previous[1] - (center - candidates[j]) ** 2, (*previous[2], center))
+            if choice[:2] > current[:2]:
+                current = choice
+        best.append(current)
+    winner = max(best, key=lambda item: (item[0], item[1] - (candidates[-1] - item[2][-1]) ** 2,
+                                         tuple(-value for value in item[2])))
+    return winner[2]
 
 
 def pallet_inputs_from_supports(
@@ -531,13 +524,29 @@ def pallet_inputs_from_supports(
     margin_x_end = max(length_margin_end, 2 * length_beam_width)
     margin_y_start = max(width_margin_start, 2 * width_beam_width)
     margin_y_end = max(width_margin_end, 2 * width_beam_width)
+    def face_extents(axis: np.ndarray) -> list[tuple[float, float]]:
+        face_ids = model.mesh.cell_data.get("step_face_index")
+        bounds = []
+        for face in supports:
+            if face.index not in local_points:
+                continue
+            indices = np.flatnonzero(face_ids == face.index) if face_ids is not None else ()
+            points = model.mesh.extract_cells(indices).points if len(indices) else ()
+            if len(points):
+                projected = (np.asarray(points) - origin) @ axis
+                bounds.append((float(projected.min()), float(projected.max())))
+            else:
+                coordinate = float(np.dot(face.point - origin, axis))
+                bounds.append((coordinate, coordinate))
+        return bounds
+
     support_x = _coalesced_beam_positions(
         [float(local_points[face.index][0]) for face in supports if face.index in local_points],
-        tolerance, length_beam_width,
+        tolerance, length_beam_width, face_extents(x_axis),
     )
     support_y = _coalesced_beam_positions(
         [float(local_points[face.index][1]) for face in supports if face.index in local_points],
-        tolerance, width_beam_width,
+        tolerance, width_beam_width, face_extents(y_axis),
     )
     if not support_x or not support_y:
         raise ValueError("Не удалось определить координаты опор.")

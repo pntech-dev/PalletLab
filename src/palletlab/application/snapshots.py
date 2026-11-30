@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from palletlab.controllers.viewport_geometry import InsertionMarker, editable_dimensions, insertion_markers
-from palletlab.core.calculator import calculate_direction, insertion_slots, insertion_slots_for_direction
+from palletlab.core.calculator import calculate_direction, direction_for_envelope, insertion_slots, insertion_slots_for_direction
 from palletlab.core.materials import DEFAULT_MATERIAL_ID, pallet_mass_kg
 from palletlab.core.models import Beam3D, InsertionSlot, LayerInput, ManualBeamInput, PalletResult
 from palletlab.core.persistence import project_to_dict
@@ -54,6 +54,11 @@ def pallet_snapshot(
 ) -> dict[str, Any]:
     """Return viewport data without coupling the caller to PyVista or Qt."""
     slots = _insertion_slots(result, layers)
+    directions = {
+        layer.layer_id: calculate_direction(direction_for_envelope(
+            layer.direction, result.length_result.raw_pallet_size if layer.axis == "length" else result.width_result.raw_pallet_size,
+        )) for layer in layers
+    }
     physical_layers = beam_layer_ids(layers, manual_beams)
     def viewport_dimension_point(point: tuple[float, float, float]) -> list[float]:
         # Legacy dimension geometry uses a mirrored Y axis; web beams do not.
@@ -97,7 +102,7 @@ def pallet_snapshot(
             }
             for dimension in editable_dimensions(result, tuple(manual_beams))
         ],
-        "insertionMarkers": [_marker_payload(marker) for marker in insertion_markers(result, slots)],
+        "insertionMarkers": [_marker_payload(marker) for marker in insertion_markers(result, slots, directions)],
     }
 
 
@@ -121,7 +126,10 @@ def _insertion_slots(result: PalletResult, layers: Sequence[LayerInput]) -> tupl
             for slot in insertion_slots_for_direction(
                 layer.layer_id,
                 layer.axis,
-                calculate_direction(layer.direction),
+                calculate_direction(direction_for_envelope(
+                    layer.direction,
+                    result.length_result.raw_pallet_size if layer.axis == "length" else result.width_result.raw_pallet_size,
+                )),
             )
         )
     return (*insertion_slots(result, "length"), *insertion_slots(result, "width"))

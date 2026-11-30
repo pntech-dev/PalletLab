@@ -148,9 +148,17 @@ def test_close_support_candidates_keep_the_beam_with_more_supported_feet():
     assert _coalesced_beam_positions([100, 100, 130, 130, 130, 130, 130], 0.01, 50) == (130,)
 
 
-def test_equal_close_candidates_keep_the_one_farther_from_the_previous_beam():
-    # The right candidate wins the documented deterministic tie-break.
-    assert _coalesced_beam_positions([100, 100, 130, 130], 0.01, 50) == (130,)
+def test_equal_close_candidates_use_a_deterministic_tie_break():
+    assert _coalesced_beam_positions([100, 100, 130, 130], 0.01, 50) == (100,)
+
+
+def test_support_selection_maximizes_coverage_globally_and_keeps_actual_centres():
+    assert _coalesced_beam_positions([0.2, 40.2, 80.2], 0.01, 50) == (0.2, 80.2)
+
+
+def test_support_selection_uses_face_extent_and_balances_ties():
+    assert _coalesced_beam_positions([0, 40, 100], 0.01, 50,
+                                     [(-5, 5), (20, 60), (95, 105)]) == (0, 100)
 
 
 def test_non_conflicting_candidates_remain_separate_beams():

@@ -776,7 +776,7 @@ def test_duplicate_preserves_manual_beams_in_both_original_and_copy() -> None:
     reloaded = service.calculate(after["project"])
     assert reloaded["ok"]
     assert [beam for beam in reloaded["snapshot"]["pallet"]["beams"] if beam["layerId"].startswith("manual-")] == manual
-    edited = service.change_beam_sections(after["project"], {manual[1]["layerId"]: [0]}, {"height": 90, "width": 60})
+    edited = service.change_beam_sections(after["project"], {manual[1]["layerId"]: [0]}, {"height": 70, "width": 60})
     assert edited["ok"], edited
     updated = [beam for beam in edited["snapshot"]["pallet"]["beams"] if beam["layerId"].startswith("manual-")]
     assert updated[0]["size"] == manual[0]["size"]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from palletlab.core.models import InsertionSlot, ManualBeamInput, PalletAxis, PalletResult
+from palletlab.core.models import DirectionResult, InsertionSlot, ManualBeamInput, PalletAxis, PalletResult
 from palletlab.core.validation import CalculationError
 
 
@@ -52,21 +52,23 @@ def beam_faces(result: PalletResult, layer_id: str) -> tuple[tuple[float, float]
     return tuple((beam.y - beam.size_y / 2, beam.y + beam.size_y / 2) for beam in beams)
 
 
-def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...]) -> tuple[InsertionMarker, ...]:
+def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...],
+                      directions: dict[str, DirectionResult] | None = None) -> tuple[InsertionMarker, ...]:
     size = max(24.0, min(result.pallet_length, result.pallet_width) * 0.06)
     layer_number = {layer.layer_id: number for number, layer in enumerate(result.layers, start=1)}
     markers = []
     for slot in slots:
         layer_id = slot.layer_id or slot.axis
-        faces = beam_faces(result, layer_id)
-        if slot.after_beam_index < 0 or slot.after_beam_index + 1 >= len(faces):
+        beams = {beam.layer_index: beam for beam in result.beams_3d if beam.layer_id == layer_id}
+        left, right = beams.get(slot.after_beam_index), beams.get(slot.after_beam_index + 1)
+        if left is None or right is None:
             # A deleted edge beam remains represented in the direction input
             # so it can be restored by project editing, but it has no rendered
             # neighbour for an insertion marker.  Do not reinterpret its stale
             # index as a different visible gap.
             continue
-        start = faces[slot.after_beam_index][1]
-        end = faces[slot.after_beam_index + 1][0]
+        start = left.x + left.size_x / 2 if slot.axis == "length" else left.y + left.size_y / 2
+        end = right.x - right.size_x / 2 if slot.axis == "length" else right.y - right.size_y / 2
         position = (start + end) / 2
         # A stack may contain equal grids on several layers.  Markers placed
         # above the pallet then overlap perfectly and only the top actor can
@@ -79,23 +81,27 @@ def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...]) ->
         center = ((position, _display_y(result, result.pallet_width + guide_offset), result.pallet_height + 5)
                   if slot.axis == "length"
                   else (result.pallet_length + guide_offset, _display_y(result, position), result.pallet_height + 5))
-        markers.append(InsertionMarker(slot, center, size, insertion_preview(result, slot, slot.suggested_clear_gap)))
+        direction = directions.get(layer_id) if directions else None
+        markers.append(InsertionMarker(slot, center, size, insertion_preview(result, slot, slot.suggested_clear_gap, direction)))
     return tuple(markers)
 
 
-def insertion_preview(result: PalletResult, slot: InsertionSlot, clear_gap: float) -> PreviewBox:
+def insertion_preview(result: PalletResult, slot: InsertionSlot, clear_gap: float,
+                      direction: DirectionResult | None = None) -> PreviewBox:
     layer_id = slot.layer_id or slot.axis
     beams = tuple(beam for beam in result.beams_3d if (beam.layer_id or beam.orientation) == layer_id)
     if not beams:
         raise CalculationError("Слой для добавления бруса больше не существует.")
-    source = beams[slot.after_beam_index]
-    faces = beam_faces(result, layer_id)
-    center = faces[slot.after_beam_index][1] + source.size_x / 2 + max(0.0, clear_gap) if slot.axis == "length" else faces[slot.after_beam_index][1] + source.size_y / 2 + max(0.0, clear_gap)
+    source = next((beam for beam in beams if beam.layer_index == slot.after_beam_index), None)
+    if source is None:
+        raise CalculationError("Выбранный брус больше не существует.")
+    direction = direction or (result.length_result if slot.axis == "length" else result.width_result)
+    center = direction.beam_centers[slot.after_beam_index] + direction.beam_width + max(0.0, clear_gap)
     if slot.axis == "length":
         return PreviewBox((center, _display_y(result, source.y), source.z),
-                          (source.size_x, source.size_y, source.size_z))
+                          (direction.beam_width, source.size_y, direction.beam_height))
     return PreviewBox((source.x, _display_y(result, center), source.z),
-                      (source.size_x, source.size_y, source.size_z))
+                      (source.size_x, direction.beam_width, direction.beam_height))
 
 
 def editable_dimensions(

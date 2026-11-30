@@ -38,6 +38,17 @@ def _validate_measurements(values: Iterable[tuple[str, float]], *, allow_empty: 
             raise CalculationError(f"{name}: значение должно быть больше нуля.")
 
 
+def direction_raw_size(data: DirectionInput) -> float:
+    """Return the layer's requested envelope before rounding."""
+    return (data.margin_start + data.first_edge_to_support + sum(data.support_distances)
+            + data.last_support_to_edge + data.margin_end)
+
+
+def direction_for_envelope(data: DirectionInput, raw_size: float) -> DirectionInput:
+    """Extend a layer for geometry calculations without mutating its input."""
+    return replace(data, last_support_to_edge=data.last_support_to_edge + max(0.0, raw_size - direction_raw_size(data)))
+
+
 def calculate_direction(data: DirectionInput) -> DirectionResult:
     """Calculate centres and clear gaps along one axis.
 
@@ -157,6 +168,9 @@ def insert_beam_input(
 ) -> DirectionInput:
     """Translate a face-gap insertion into the existing support-spacing input model."""
     center = inserted_beam_center(direction, after_beam_index, clear_gap)
+    data = replace(data, hidden_beam_indices=tuple(
+        index + 1 if index > after_beam_index else index for index in data.hidden_beam_indices
+    ))
     if data.support_positions is not None:
         positions = list(data.support_positions)
         positions.insert(after_beam_index, center)

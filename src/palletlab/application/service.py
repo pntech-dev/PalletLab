@@ -126,11 +126,12 @@ class ApplicationService:
         if controller.recalculate_from_state(show_error=False) is None:
             return {"ok": False, "error": errors[-1] if errors else "Не удалось рассчитать поддон."}
         controller.begin_distance_edit(layer_id, beam_index)
+        locked_geometry = _locked_layer_geometry(state)
         if controller.confirm_distance_edit(float(face_distance)) is None:
             return {"ok": False, "error": errors[-1] if errors else "Не удалось изменить расстояние."}
         if controller.recalculate_from_state(show_error=False) is None:
             return {"ok": False, "error": errors[-1] if errors else "Не удалось пересчитать поддон."}
-        if _locked_layer_content(state) != locked_before:
+        if _locked_layer_content(state) != locked_before or _locked_layer_geometry(state) != locked_geometry:
             return {"ok": False, "error": "Операция изменяет заблокированный слой. Сначала разблокируйте его."}
         return {"ok": True, "snapshot": project_snapshot(state)}
 
@@ -740,3 +741,10 @@ def _locked_layer_content(state: ProjectState) -> tuple[object, ...]:
                      if physical.get(key[0], key[0]) in locked)),
         tuple(beam for beam in state.manual_beams if physical.get(beam.beam_id) in locked),
     )
+
+
+def _locked_layer_geometry(state: ProjectState) -> tuple[object, ...]:
+    locked = set(state.locked_layer_ids)
+    physical = beam_layer_ids(state.layers, state.manual_beams)
+    return tuple(beam for beam in state.result.beams_3d
+                 if physical.get(beam.layer_id, beam.layer_id) in locked) if state.result else ()

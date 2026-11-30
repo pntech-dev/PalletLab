@@ -33,6 +33,7 @@ import {
     type MarginIndex,
 } from "./palletMargins";
 import { remainingImportFeedback, stepImportPhase } from "./stepImportUi";
+import { updateGridReferences } from "./layerGrid";
 import {
     computeViewportToolbarLayout,
     nextToolbarManualExpanded,
@@ -45,7 +46,7 @@ import {
     type BeamReferenceFace,
 } from "./manualBeamBetween";
 import { manualSectionForSupport } from "./manualBeamSection";
-import { matchLayerEnvelope, rawPalletSize } from "./layerEnvelope";
+import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
 import { Button } from "./design/Button";
 import { Checkbox } from "./design/Checkbox";
@@ -151,6 +152,7 @@ export type Direction = {
     margin_start: number;
     margin_end: number;
     support_positions?: number[] | null;
+    hidden_beam_indices?: number[];
     round_pallet_size: boolean;
     rounding_step: 5 | 50;
 };
@@ -2851,6 +2853,8 @@ export function App() {
         if (!layer) return;
         if (field === "support_distances") {
             setDistanceText({ ...distanceText, [layer.id]: value });
+            // An empty field is an in-progress edit, not a new one-support grid.
+            if (!value.trim()) return;
             const distances = value.split(/\s+/).filter(Boolean).map(Number);
             if (distances.some(Number.isNaN)) return;
             updateLayerDirectionValue(index, field, distances);
@@ -2876,18 +2880,30 @@ export function App() {
         if (!project) return;
         const layer = project.pallet.layers[index];
         if (!layer || isLocked(layer.id)) return;
-        const updatedDirection = { ...layer.direction, ...patch } as Direction;
+        const grid = patch.support_distances === undefined ? null : updateGridReferences(
+            layer.id, layer.direction, patch.support_distances, project.pallet.layer_sections, project.pallet.manual_beams,
+        );
+        if (grid?.blocked) {
+            setDistanceText((current) => ({ ...current, [layer.id]: layer.direction.support_distances.join(" ") }));
+            showViewportToolError("Нельзя изменить количество опор: от слоя зависит ручной брус. Сначала измените или удалите его.");
+            return;
+        }
+        const updatedDirection = {
+            ...layer.direction,
+            ...patch,
+            ...(patch.support_distances ? { support_positions: null } : {}),
+            ...(grid?.changed ? { hidden_beam_indices: grid.hidden } : {}),
+        } as Direction;
         const targetRawSize = rawPalletSize(updatedDirection);
+        const oldEnvelope = Math.max(...project.pallet.layers.filter(item => item.axis === layer.axis).map(item => rawPalletSize(item.direction)));
+        const newEnvelope = Math.max(targetRawSize, ...project.pallet.layers.filter(item => item.id !== layer.id && item.axis === layer.axis).map(item => rawPalletSize(item.direction)));
         if (
             project.pallet.layers.some(
                 (item) =>
                     item.id !== layer.id &&
                     item.axis === layer.axis &&
                     isLocked(item.id) &&
-                    Math.abs(
-                        rawPalletSize(updatedDirection) -
-                            rawPalletSize(item.direction),
-                    ) > 0.000001,
+                    Math.abs(newEnvelope - oldEnvelope) > 0.000001,
             )
         ) {
             setDistanceText((current) => ({
@@ -2899,35 +2915,22 @@ export function App() {
             );
             return;
         }
-        if (project.pallet.layers.some((item, layerIndex) =>
-            layerIndex !== index && item.axis === layer.axis &&
-            !matchLayerEnvelope(item.direction, targetRawSize)
-        )) {
-            showViewportToolError(
-                "Поддон слишком короткий для опор другого слоя. Сначала измените расстояния в этом слое.",
-            );
-            return;
-        }
         const layers = project.pallet.layers.map((item, layerIndex) => {
             if (layerIndex === index) {
                 return { ...item, direction: updatedDirection };
             }
-            if (item.axis !== layer.axis) return item;
-
-            // Parallel layers share the envelope and external margins, while
-            // their last support may have a different distance to the edge.
-            return {
-                ...item,
-                direction: matchLayerEnvelope(item.direction, targetRawSize)!,
-            };
+            return item;
         });
-        setProject({
+        const nextProject = {
             ...project,
             pallet: {
                 ...project.pallet,
                 layers,
+                layer_sections: grid?.changed ? grid.sections : project.pallet.layer_sections,
             },
-        });
+        };
+        setProject(nextProject);
+        return nextProject;
     }
 
     function updatePalletMargin(index: MarginIndex, value: string) {
@@ -5008,9 +5011,19 @@ export function App() {
                                                                                         onFocus={
                                                                                             beginFormEdit
                                                                                         }
-                                                                                        onBlur={
-                                                                                            finishFormEdit
-                                                                                        }
+                                                                                        onBlur={() => {
+                                                                                            if (field === "support_distances" && !(distanceText[layer.id] ?? "").trim()) {
+                                                                                                const next = updateLayerDirectionPatch(index, { support_distances: [], support_positions: null });
+                                                                                                if (next) {
+                                                                                                    const previous = formEditStart.current;
+                                                                                                    formEditStart.current = null;
+                                                                                                    if (previous) updateHistory(previous, next);
+                                                                                                } else {
+                                                                                                    setDistanceText(current => ({ ...current, [layer.id]: layer.direction.support_distances.join(" ") }));
+                                                                                                    finishFormEdit();
+                                                                                                }
+                                                                                            } else finishFormEdit();
+                                                                                        }}
                                                                                         onChange={(
                                                                                             event,
                                                                                         ) =>
