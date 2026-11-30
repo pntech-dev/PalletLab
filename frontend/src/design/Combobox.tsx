@@ -105,7 +105,15 @@ export function Combobox<T extends string = string>({
             window.innerWidth - measuredWidth - viewportMargin,
         );
         const left = Math.max(viewportMargin, Math.min(rect.left, maxLeft));
-        setMenuPos({ top, left, minWidth, maxHeight });
+        setMenuPos((previous) =>
+            previous &&
+            previous.top === top &&
+            previous.left === left &&
+            previous.minWidth === minWidth &&
+            previous.maxHeight === maxHeight
+                ? previous
+                : { top, left, minWidth, maxHeight },
+        );
     }
 
     useLayoutEffect(() => {
@@ -125,9 +133,20 @@ export function Combobox<T extends string = string>({
         };
         window.addEventListener("resize", onViewportChange);
         window.addEventListener("scroll", onViewportChange, true);
+        // A 3D HUD moves via transforms rather than scroll or resize events.
+        // Follow its trigger while the menu is open, including camera inertia.
+        let frame: number | undefined;
+        if (triggerRef.current?.closest(".manual-hud")) {
+            const followTrigger = () => {
+                updatePosition();
+                frame = window.requestAnimationFrame(followTrigger);
+            };
+            frame = window.requestAnimationFrame(followTrigger);
+        }
         return () => {
             window.removeEventListener("resize", onViewportChange);
             window.removeEventListener("scroll", onViewportChange, true);
+            if (frame !== undefined) window.cancelAnimationFrame(frame);
         };
     }, [open, options.length]);
 

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { betweenFaces } from "../src/manualBeamBetween.ts";
+import { betweenFaces, referenceFaceFromNormal } from "../src/manualBeamBetween.ts";
 import type { ViewportBeam } from "../src/PalletViewport";
 
 function beam(id: string, x: number, y: number): ViewportBeam {
@@ -24,4 +24,15 @@ test("rejects faces that point away, are on one beam, or leave too little space"
   assert.equal(betweenFaces(first, { ...second, face: "x_max" }, 50), null);
   assert.equal(betweenFaces(first, { ...first, face: "x_min" }, 50), null);
   assert.equal(betweenFaces(first, second, 701), null);
+});
+
+test("detects the selectable face from the support direction and surface normal", () => {
+  const alongX = { ...beam("x", 0, 0), size: [500, 100, 70] } as ViewportBeam;
+  const alongY = { ...beam("y", 0, 0), size: [100, 500, 70] } as ViewportBeam;
+  assert.equal(referenceFaceFromNormal(alongX, [1, 0, 0]), "x_max");
+  assert.equal(referenceFaceFromNormal(alongX, [-1, 0, 0]), "x_min");
+  assert.equal(referenceFaceFromNormal(alongY, [0, 0, 1]), "y_max");
+  assert.equal(referenceFaceFromNormal(alongY, [0, 0, -1]), "y_min");
+  assert.equal(referenceFaceFromNormal(alongX, [0, 1, 0]), null);
+  assert.equal(referenceFaceFromNormal(alongY), null);
 });

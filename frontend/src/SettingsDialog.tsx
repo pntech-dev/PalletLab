@@ -605,6 +605,12 @@ export function SettingsDialog({
                         <h3>{section.title}</h3>
                         <p className="settings-description">{section.description}</p>
                     </header>
+                    {active === "hotkeys" && (
+                        <div className="hotkeys-search hotkeys-search--fixed">
+                            <label>Поиск команды<input value={hotkeySearch} placeholder="Введите название команды" onChange={(event) => setHotkeySearch(event.target.value)} /></label>
+                            <Button variant="secondary" onClick={() => setResetHotkeysOpen(true)}>Сбросить горячие клавиши</Button>
+                        </div>
+                    )}
                     <div className="settings-scroll-frame">
                         <div className="settings-scroll-viewport" style={{ "--settings-fade-top": `${scrollEdges.top * 24}px`, "--settings-fade-bottom": `${scrollEdges.bottom * 24}px` } as React.CSSProperties}>
                         <div
@@ -614,10 +620,6 @@ export function SettingsDialog({
 
                             {active === "hotkeys" && (
                                 <div className="hotkeys-settings">
-                                    <div className="hotkeys-search">
-                                        <label>Поиск команды<input value={hotkeySearch} placeholder="Введите название команды" onChange={(event) => setHotkeySearch(event.target.value)} /></label>
-                                        <Button variant="secondary" onClick={() => setResetHotkeysOpen(true)}>Сбросить горячие клавиши</Button>
-                                    </div>
                                     {["Проект", "Редактирование", "Вид и навигация"].map(group => {
                                         const commands = COMMANDS.filter(command => command.group === group && command.name.toLocaleLowerCase("ru").includes(hotkeySearch.trim().toLocaleLowerCase("ru")));
                                         return commands.length ? <section className="hotkeys-group" key={group}><h4>{group}</h4>{commands.map(command => <div className="hotkeys-row" key={command.id}>

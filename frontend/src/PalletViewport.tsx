@@ -39,7 +39,7 @@ import {
 } from "lucide-react";
 import { ViewportTip } from "./design/ViewportTip";
 import { placeViewportHint, type Rect } from "./viewportHintPlacement";
-import { betweenFaces } from "./manualBeamBetween";
+import { betweenFaces, referenceFaceFromNormal } from "./manualBeamBetween";
 export type { StepModelGeometry as StepModelSnapshot } from "./stepModelGeometry";
 
 const StepModelViewport = lazy(() => import("./StepModelViewport"));
@@ -606,7 +606,7 @@ function DimensionLabel({
     );
 }
 
-function BeamFaceOverlay({ reference }: { reference: ManualReference }) {
+function BeamFaceOverlay({ reference, hovered = false }: { reference: ManualReference; hovered?: boolean }) {
     const { beam, face } = reference;
     const center: ViewportPoint = [
         beam.center[0] / 1000,
@@ -631,16 +631,16 @@ function BeamFaceOverlay({ reference }: { reference: ManualReference }) {
               center[2] + (maximum ? 1 : -1) * (sizeZ / 2 + thickness / 2),
           ];
     return (
-        <mesh position={position} renderOrder={20}>
+        <mesh position={position} renderOrder={20} raycast={() => null}>
             <boxGeometry
                 args={
                     isX ? [thickness, sizeY, sizeZ] : [sizeX, sizeY, thickness]
                 }
             />
             <meshBasicMaterial
-                color="#e07822"
+                color={hovered ? "#ffba63" : "#e07822"}
                 transparent
-                opacity={0.82}
+                opacity={hovered ? 0.65 : 0.82}
                 depthTest={false}
                 depthWrite={false}
             />
@@ -1145,6 +1145,11 @@ export default function PalletViewport({
         };
     }, [hasHint]);
     const [hoveredBeam, setHoveredBeam] = useState<string | null>(null);
+    const [hoveredFace, setHoveredFace] = useState<ManualReference | null>(null);
+    const selectingBetweenFaces = insertionMode && manualBetweenMode && manualSupports.length === 2;
+    useEffect(() => {
+        setHoveredFace(null);
+    }, [selectingBetweenFaces, manualReference, manualSecondReference]);
     const [zoomPercent, setZoomPercent] = useState(100);
     const [showDetails, setShowDetails] = useState(false);
     const [modelVisible, setModelVisible] = useState(true);
@@ -1534,7 +1539,24 @@ export default function PalletViewport({
                                           );
                                       }
                                   }}
-                                  onPointerOut={() => setHoveredBeam(null)}
+                                  onPointerMove={(event) => {
+                                      if (!selectingBetweenFaces) return;
+                                      event.stopPropagation();
+                                      const normal = event.face?.normal;
+                                      const face = referenceFaceFromNormal(
+                                          manualSupports[0].beam,
+                                          normal ? [normal.x, normal.y, normal.z] : undefined,
+                                      );
+                                      setHoveredFace(previous => {
+                                          if (!face) return previous ? null : previous;
+                                          if (previous?.beam === beam && previous.face === face) return previous;
+                                          return { beam, face };
+                                      });
+                                  }}
+                                  onPointerOut={() => {
+                                      setHoveredBeam(null);
+                                      setHoveredFace(null);
+                                  }}
                               >
                                   <boxGeometry
                                       args={[
@@ -1581,6 +1603,12 @@ export default function PalletViewport({
                 {showDetails && showPallet && manualSecondReference ? (
                     <BeamFaceOverlay reference={manualSecondReference} />
                 ) : null}
+                {showDetails && showPallet && selectingBetweenFaces && hoveredFace &&
+                ![manualReference, manualSecondReference].some(reference =>
+                    reference?.beam.layerId === hoveredFace.beam.layerId &&
+                    reference.beam.layerIndex === hoveredFace.beam.layerIndex &&
+                    reference.face === hoveredFace.face
+                ) ? <BeamFaceOverlay reference={hoveredFace} hovered /> : null}
                 {showDetails && showPallet && manualPreview ? (
                     <mesh position={manualPreview.position}>
                         <boxGeometry args={manualPreview.size} />
@@ -1800,12 +1828,12 @@ export default function PalletViewport({
                           );
                       })
                     : null}
-                {showDetails && manualHud && manualSupports[0] ? (
+                {showDetails && manualHud && manualSupports.length === 2 ? (
                     <Html
                         position={[
-                            manualSupports[0].point[0],
-                            manualSupports[0].point[1] + 0.24,
-                            manualSupports[0].point[2],
+                            (manualSupports[0].point[0] + manualSupports[1].point[0]) / 2,
+                            (manualSupports[0].point[1] + manualSupports[1].point[1]) / 2 + 0.24,
+                            (manualSupports[0].point[2] + manualSupports[1].point[2]) / 2,
                         ]}
                         center
                     >

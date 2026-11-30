@@ -40,6 +40,7 @@ import {
 } from "./viewportToolbarState";
 import {
     betweenFaces,
+    referenceFaceFromNormal,
     type BeamReference,
     type BeamReferenceFace,
 } from "./manualBeamBetween";
@@ -2356,25 +2357,13 @@ export function App() {
                     manualReferenceMode === "between") &&
                 manualSupports.length === 2
             ) {
-                const support = manualSupports[0].beam;
-                const alongX = support.size[0] >= support.size[1];
-                const directionalNormal = alongX ? normal?.[0] : normal?.[2];
-                if (
-                    directionalNormal === undefined ||
-                    Math.abs(directionalNormal) < 0.9
-                ) {
+                const face = referenceFaceFromNormal(manualSupports[0].beam, normal);
+                if (!face) {
                     showViewportToolError(
                         "Выберите боковую грань бруса в направлении нового бруса.",
                     );
                     return;
                 }
-                const face: BeamReferenceFace = alongX
-                    ? directionalNormal > 0
-                        ? "x_max"
-                        : "x_min"
-                    : directionalNormal > 0
-                      ? "y_max"
-                      : "y_min";
                 if (manualReferenceMode === "between" && manualReference) {
                     const candidate = { beam, face };
                     if (

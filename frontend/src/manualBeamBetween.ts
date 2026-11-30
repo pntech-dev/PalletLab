@@ -3,6 +3,19 @@ import type { ViewportBeam } from "./PalletViewport";
 export type BeamReferenceFace = "x_min" | "x_max" | "y_min" | "y_max";
 export type BeamReference = { beam: ViewportBeam; face: BeamReferenceFace };
 
+/** Convert a Three.js face normal to the lateral face used by beam placement. */
+export function referenceFaceFromNormal(
+    support: ViewportBeam,
+    normal?: readonly [number, number, number],
+): BeamReferenceFace | null {
+    const alongX = support.size[0] >= support.size[1];
+    const component = alongX ? normal?.[0] : normal?.[2];
+    if (component === undefined || Math.abs(component) < 0.9) return null;
+    return alongX
+        ? component > 0 ? "x_max" : "x_min"
+        : component > 0 ? "y_max" : "y_min";
+}
+
 export function faceCoordinate({ beam, face }: BeamReference): number {
     const axis = face.startsWith("x_") ? 0 : 1;
     return (
