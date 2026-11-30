@@ -3654,3 +3654,52 @@ input[type="number"]::-webkit-outer-spin-button {
     padding: var(--space-2);
     white-space: nowrap;
 }
+
+/* Hotkey settings */
+.settings-section-shell { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.settings-fixed-hint { display: flex; flex: none; align-items: center; gap: 8px; margin: 0; padding-top: 16px; color: #737373; font-size: 12px; line-height: 1.4; }
+.settings-fixed-hint svg { flex: none; }
+.hotkeys-settings { display: flex; flex-direction: column; gap: 24px; margin-top: 20px; }
+.hotkeys-search { display: flex; gap: 16px; align-items: end; }
+.hotkeys-search label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #737373; }
+.hotkeys-search input, .hotkeys-capture { min-width: 0; height: 36px; border: 1px solid #d4d4d4; border-radius: 8px; padding: 6px 16px; font: inherit; font-size: 14px; color: #404040; }
+.hotkeys-group h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.hotkeys-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; min-height: 44px; font-size: 14px; line-height: 1.4; }
+.hotkeys-name { padding: 4px 16px; }
+.hotkeys-value { display: flex; justify-content: center; padding: 4px 16px; min-width: 0; }
+.hotkeys-badge { padding: 2px 8px; border: 1px solid #f5f5f5; border-radius: 14px; background: #fafafa; white-space: nowrap; }
+.hotkeys-row > button { margin: 4px 16px; color: #155dfc; }
+.hotkeys-capture { width: 100%; max-width: 170px; padding: 6px 8px; text-align: center; }
+.modal[tabindex="-1"]:focus { outline: none; }
+.ui-tooltip-shortcut { display: inline-block; margin-left: 8px; padding: 2px 4px; border: 1px solid var(--color-neutral-400); border-radius: 4px; background: var(--color-neutral-600); font: inherit; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+    .settings-nav button:not(:disabled).is-icon-animating .lucide-keyboard { animation: hotkey-keyboard-press 500ms ease-in-out; transform-origin: center; }
+}
+@keyframes hotkey-keyboard-press { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(2px) scale(0.94); } 60% { transform: translateY(-1px); } }
+
+.ui-combobox-shortcut { margin-left: auto; padding: 2px 6px; border: 1px solid #e5e5e5; border-radius: 4px; background: #f5f5f5; color: #525252; font: inherit; white-space: nowrap; }
+
+.settings-section-header { flex: none; }
+.settings-section-header h3 { margin: 0 0 4px; font-size: 16px; line-height: 1.4; font-weight: 600; }
+.settings-section-header .settings-description { margin: 0; color: #737373; font-size: 14px; line-height: 1.4; }
+.hotkeys-edit { grid-column: 2 / 4; display: flex; justify-content: center; padding: 4px 16px; }
+.hotkeys-edit .hotkeys-capture { width: 100%; max-width: none; }
+.ui-tooltip { text-align: left; }
+
+.settings-section-header { margin-bottom: 16px; }
+.settings-content--standard .settings-standard-groups, .settings-content--standard .hotkeys-settings { margin-top: 0; }
+.settings-scroll-viewport { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; isolation: isolate; }
+.settings-scroll-viewport .settings-content--standard {
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--settings-fade-top), #000 calc(100% - var(--settings-fade-bottom)), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--settings-fade-top), #000 calc(100% - var(--settings-fade-bottom)), transparent);
+}
+.settings-scroll-edge { position: absolute; z-index: 2; left: 0; right: 0; height: 24px; pointer-events: none; }
+.settings-scroll-edge.is-top { top: 0; }
+.settings-scroll-edge.is-bottom { bottom: 0; }
+.settings-scroll-edge span { position: absolute; left: 0; right: 0; height: 100%; }
+.settings-scroll-edge span:nth-child(1) { backdrop-filter: blur(1.2px); }
+.settings-scroll-edge span:nth-child(2) { height: 66%; backdrop-filter: blur(2.6px); }
+.settings-scroll-edge span:nth-child(3) { height: 34%; backdrop-filter: blur(4px); }
+.settings-scroll-edge.is-top span { top: 0; mask-image: linear-gradient(to top, transparent, #000); -webkit-mask-image: linear-gradient(to top, transparent, #000); }
+.settings-scroll-edge.is-bottom span { bottom: 0; mask-image: linear-gradient(to bottom, transparent, #000); -webkit-mask-image: linear-gradient(to bottom, transparent, #000); }
+@media (prefers-reduced-motion: reduce) { .settings-scroll-edge { display: none; } }

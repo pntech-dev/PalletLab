@@ -183,7 +183,7 @@ class WebApplicationApi:
     def save_project(
         self, project: object, save_as: bool = False, history: object | None = None
     ) -> dict[str, Any]:
-        path = self._choose_file("save") if save_as or self._project_path is None else self._project_path
+        path = self._choose_file("save_as" if save_as else "save") if save_as or self._project_path is None else self._project_path
         if path is None:
             return {"ok": False, "cancelled": True}
         response = ApplicationService().save(project, path, history)
@@ -353,9 +353,15 @@ class WebApplicationApi:
             raise RuntimeError("Web window is not ready.")
         import webview
 
+        if getattr(getattr(self._window, "gui", None), "__name__", "").endswith(".winforms"):
+            if mode == "save_as":
+                return self._choose_save_as_windows()
+            if mode == "step":
+                return self._choose_step_windows()
+        saving = mode in ("save", "save_as")
         selected = self._window.create_file_dialog(
-            webview.FileDialog.SAVE if mode == "save" else webview.FileDialog.OPEN,
-            save_filename="project.palletlab.json" if mode == "save" else "",
+            webview.FileDialog.SAVE if saving else webview.FileDialog.OPEN,
+            save_filename="project.palletlab.json" if saving else "",
             file_types=(
                 ("STEP model (*.step;*.stp)",)
                 if mode == "step"
@@ -373,6 +379,40 @@ class WebApplicationApi:
             ),
         )
         return str(selected[0]) if selected else None
+
+    def _choose_save_as_windows(self) -> str | None:
+        # pywebview's Windows file-dialog API does not expose the title.
+        from webview.platforms.winforms import BrowserView, WinForms
+
+        parent = BrowserView.instances.get(self._window.uid)
+        if parent is None:
+            raise RuntimeError("Web window is not ready.")
+        dialog = WinForms.SaveFileDialog()
+        try:
+            dialog.Title = "Сохранить как"
+            dialog.Filter = "PalletLab project (*.palletlab.json)|*.palletlab.json"
+            dialog.RestoreDirectory = True
+            dialog.FileName = "project.palletlab.json"
+            return str(dialog.FileName) if dialog.ShowDialog(parent) == WinForms.DialogResult.OK else None
+        finally:
+            dialog.Dispose()
+
+    def _choose_step_windows(self) -> str | None:
+        # pywebview does not expose the native file-dialog title.
+        from webview.platforms.winforms import BrowserView, WinForms
+
+        parent = BrowserView.instances.get(self._window.uid)
+        if parent is None:
+            raise RuntimeError("Web window is not ready.")
+        dialog = WinForms.OpenFileDialog()
+        try:
+            dialog.Title = "Импорт модели"
+            dialog.Filter = "STEP model (*.step;*.stp)|*.step;*.stp"
+            dialog.Multiselect = False
+            dialog.RestoreDirectory = True
+            return str(dialog.FileName) if dialog.ShowDialog(parent) == WinForms.DialogResult.OK else None
+        finally:
+            dialog.Dispose()
 
     def _choose_directory(self, title: str) -> str | None:
         if self._window is None:
@@ -428,7 +468,12 @@ class _WebSettings:
                 payload = {}
         value = payload.get("application") if isinstance(payload, dict) else None
         defaults = {**self._DEFAULTS, "exportDirectory": self._desktop_directory()}
-        return {key: value.get(key, default) for key, default in defaults.items()} if self._valid_settings(value) else defaults
+        if self._valid_settings(value):
+            result = {key: value.get(key, default) for key, default in defaults.items()}
+            if isinstance(value.get("shortcuts"), dict):
+                result["shortcuts"] = value["shortcuts"]
+            return result
+        return defaults
 
     def save_application_settings(self, value: object) -> bool:
         return self.save_program_settings(value, None)
@@ -451,6 +496,8 @@ class _WebSettings:
                     payload = {}
                 payload["application"] = {key: value[key] for key in self._DEFAULTS}
                 payload["application"]["exportDirectory"] = value.get("exportDirectory", self._desktop_directory())
+                if isinstance(value.get("shortcuts"), dict):
+                    payload["application"]["shortcuts"] = value["shortcuts"]
                 if isinstance(solidworks, dict):
                     payload["solidworks"] = {key: solidworks.get(key, "") for key in self._KEYS}
                 self._write(payload)

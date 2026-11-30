@@ -23,6 +23,7 @@ export type { TooltipAlign, TooltipSide } from "./tooltipPlacement";
 type ActiveTooltip = {
     id: string;
     content: string;
+    shortcut?: string;
     trigger: HTMLElement;
     side: TooltipSide;
     sideOffset: number;
@@ -34,7 +35,7 @@ type TooltipContextValue = {
     delay: number;
     activeId: string | null;
     show: (item: ActiveTooltip, immediate?: boolean) => void;
-    updateContent: (id: string, content: string) => void;
+    updateContent: (id: string, content: string, shortcut?: string) => void;
     hide: (id: string, immediate?: boolean) => void;
 };
 
@@ -139,14 +140,14 @@ export function TooltipProvider({
         [clearTimers, delay],
     );
 
-    const updateContent = useCallback((id: string, content: string) => {
+    const updateContent = useCallback((id: string, content: string, shortcut?: string) => {
         if (activeIdRef.current !== id) return;
         setDisplayedText((current) =>
             current === content ? current : content,
         );
         setActive((current) =>
-            current && current.id === id && current.content !== content
-                ? { ...current, content }
+            current && current.id === id && (current.content !== content || current.shortcut !== shortcut)
+                ? { ...current, content, shortcut }
                 : current,
         );
     }, []);
@@ -295,6 +296,7 @@ export function TooltipProvider({
                     data-side={active?.side ?? "bottom"}
                 >
                     {displayedText}
+                    {active?.shortcut && <kbd className="ui-tooltip-shortcut">{active.shortcut}</kbd>}
                 </div>,
                 document.body,
             )}
@@ -304,6 +306,7 @@ export function TooltipProvider({
 
 type TooltipProps = {
     content: string;
+    shortcut?: string;
     side?: TooltipSide;
     sideOffset?: number;
     align?: TooltipAlign;
@@ -316,9 +319,10 @@ type TooltipProps = {
 /** Hover and focus tooltip trigger connected to TooltipProvider. */
 export function Tooltip({
     content,
+    shortcut,
     side = "bottom",
     sideOffset = 6,
-    align = "center",
+    align = "start",
     alignOffset = 0,
     disabled = false,
     className = "",
@@ -336,6 +340,7 @@ export function Tooltip({
                 {
                     id: tooltipId,
                     content,
+                    shortcut,
                     trigger: triggerRef.current,
                     side,
                     sideOffset,
@@ -349,6 +354,7 @@ export function Tooltip({
             align,
             alignOffset,
             content,
+            shortcut,
             context,
             disabled,
             side,
@@ -362,8 +368,8 @@ export function Tooltip({
             if (isOpen) context?.hide(tooltipId, true);
             return;
         }
-        if (isOpen) context?.updateContent(tooltipId, content);
-    }, [content, context, disabled, isOpen, tooltipId]);
+        if (isOpen) context?.updateContent(tooltipId, content, shortcut);
+    }, [content, shortcut, context, disabled, isOpen, tooltipId]);
 
     return (
         <span

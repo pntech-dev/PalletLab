@@ -1,7 +1,9 @@
+import { DEFAULT_SHORTCUTS, type Shortcuts } from "./shortcuts.ts";
 import type { Project } from "./App";
 import type { CameraPreset } from "./PalletViewport";
 
 export type AppSettings = {
+    shortcuts: Shortcuts;
     rounding: "50" | "5" | "none";
     autosaveEnabled: boolean;
     autosaveMinutes: number;
@@ -14,6 +16,7 @@ export type AppSettings = {
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
+    shortcuts: DEFAULT_SHORTCUTS,
     rounding: "50",
     autosaveEnabled: true,
     autosaveMinutes: 1,

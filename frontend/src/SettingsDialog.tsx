@@ -8,6 +8,7 @@ import {
     Copy,
     Check,
     WandSparkles,
+    Keyboard,
 } from "lucide-react";
 import { SegmentedControl } from "./design/SegmentedControl";
 import { Button } from "./design/Button";
@@ -20,10 +21,11 @@ import { Scrollbar } from "./design/Scrollbar";
 import { Slider } from "./design/Slider";
 import { ModelTransparencyPreview } from "./design/ModelTransparencyPreview";
 import { Tooltip } from "./design/Tooltip";
+import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, shortcutFromEvent, type CommandId } from "./shortcuts";
 import type { AppSettings } from "./appSettings";
 import type { SolidWorksOptions, UpdateStatus } from "./App";
 
-type Section = "general" | "view" | "cad" | "about";
+type Section = "general" | "view" | "cad" | "hotkeys" | "about";
 
 const SECTIONS: { id: Section; title: string; description: string }[] = [
     {
@@ -41,13 +43,14 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
         title: "CAD и чертежи",
         description: "Шаблоны файлов для экспорта поддона и его деталей",
     },
+    { id: "hotkeys", title: "Горячие клавиши", description: "Настройте сочетания для быстрых действий." },
     {
         id: "about",
         title: "О программе",
         description: "Pallet Lab — приложение для проектирования поддонов",
     },
 ];
-const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, about: Info };
+const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, hotkeys: Keyboard, about: Info };
 
 export function SettingsDialog({
     version,
@@ -80,6 +83,14 @@ export function SettingsDialog({
     onClose: () => void;
 }) {
     const [draft, setDraft] = useState(settings);
+    const [hotkeySearch, setHotkeySearch] = useState("");
+    const [recording, setRecording] = useState<CommandId | null>(null);
+    const recordingRef = useRef(recording);
+    recordingRef.current = recording;
+    const [hotkeyError, setHotkeyError] = useState("");
+    const [resetHotkeysOpen, setResetHotkeysOpen] = useState(false);
+    const [capturedShortcut, setCapturedShortcut] = useState("");
+    const capturedRef = useRef("");
     const parsedCheck = lastUpdateCheck ? new Date(lastUpdateCheck) : null;
     const checkLabel =
         parsedCheck && !Number.isNaN(parsedCheck.getTime())
@@ -459,9 +470,29 @@ export function SettingsDialog({
     const [active, setActive] = useState<Section>(initialSection);
     const dialog = useRef<HTMLElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
+    const [scrollEdges, setScrollEdges] = useState({ top: 0, bottom: 0 });
 
     useEffect(() => {
-        contentRef.current?.scrollTo({ top: 0 });
+        const content = contentRef.current;
+        if (!content) return;
+        content.scrollTo({ top: 0 });
+        const syncEdges = () => {
+            const remaining = Math.max(0, content.scrollHeight - content.clientHeight - content.scrollTop);
+            const top = Math.min(1, Math.max(0, content.scrollTop / 16));
+            const bottom = Math.min(1, remaining / 16);
+            setScrollEdges(previous => previous.top === top && previous.bottom === bottom ? previous : { top, bottom });
+        };
+        const resize = new ResizeObserver(syncEdges);
+        resize.observe(content);
+        const observeChildren = () => {
+            Array.from(content.children).forEach(child => resize.observe(child));
+            syncEdges();
+        };
+        const mutations = new MutationObserver(observeChildren);
+        mutations.observe(content, { childList: true, subtree: true, characterData: true });
+        observeChildren();
+        content.addEventListener("scroll", syncEdges, { passive: true });
+        return () => { content.removeEventListener("scroll", syncEdges); mutations.disconnect(); resize.disconnect(); };
     }, [active]);
 
     useEffect(() => {
@@ -485,6 +516,13 @@ export function SettingsDialog({
                 return;
             }
             const activeDialog = contactErrorDialog.current ?? dialog.current;
+            if (recordingRef.current && event.key === "Escape") {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                setRecording(null);
+                setHotkeyError("");
+                return;
+            }
             if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -530,7 +568,7 @@ export function SettingsDialog({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="settings-title"
-                inert={contactOpenError}
+                inert={contactOpenError || resetHotkeysOpen}
             >
                 <header className="settings-header">
                     <h2 id="settings-title">Настройки Pallet Lab</h2>
@@ -562,16 +600,51 @@ export function SettingsDialog({
                             );
                         })}
                     </nav>
+                    <div className="settings-section-shell">
+                    <header className="settings-section-header">
+                        <h3>{section.title}</h3>
+                        <p className="settings-description">{section.description}</p>
+                    </header>
                     <div className="settings-scroll-frame">
+                        <div className="settings-scroll-viewport" style={{ "--settings-fade-top": `${scrollEdges.top * 24}px`, "--settings-fade-bottom": `${scrollEdges.bottom * 24}px` } as React.CSSProperties}>
                         <div
                             ref={contentRef}
                             className="settings-content settings-content--standard"
                         >
-                            <h3>{section.title}</h3>
-                            <p className="settings-description">
-                                {section.description}
-                            </p>
 
+                            {active === "hotkeys" && (
+                                <div className="hotkeys-settings">
+                                    <div className="hotkeys-search">
+                                        <label>Поиск команды<input value={hotkeySearch} placeholder="Введите название команды" onChange={(event) => setHotkeySearch(event.target.value)} /></label>
+                                        <Button variant="secondary" onClick={() => setResetHotkeysOpen(true)}>Сбросить горячие клавиши</Button>
+                                    </div>
+                                    {["Проект", "Редактирование", "Вид и навигация"].map(group => {
+                                        const commands = COMMANDS.filter(command => command.group === group && command.name.toLocaleLowerCase("ru").includes(hotkeySearch.trim().toLocaleLowerCase("ru")));
+                                        return commands.length ? <section className="hotkeys-group" key={group}><h4>{group}</h4>{commands.map(command => <div className="hotkeys-row" key={command.id}>
+                                            <span className="hotkeys-name">{command.name}</span>
+                                            {recording === command.id ? <span className="hotkeys-edit"><input className="hotkeys-capture" autoFocus readOnly value={capturedShortcut} aria-label={`Новое сочетание: ${command.name}`} placeholder="Нажмите клавиши" onKeyDown={event => {
+                                                event.preventDefault(); event.stopPropagation();
+                                                const shortcut = shortcutFromEvent(event.nativeEvent);
+                                                if (shortcut) { capturedRef.current = shortcut; setCapturedShortcut(formatShortcut(shortcut)); setHotkeyError(""); }
+                                                else if (["Control", "Shift", "Alt"].includes(event.key)) {
+                                                    capturedRef.current = "";
+                                                    setCapturedShortcut([event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift"].filter(Boolean).join(" + "));
+                                                } else { capturedRef.current = ""; setHotkeyError("Используйте букву, цифру, стрелку или F1–F12. Enter и Escape зарезервированы."); }
+                                            }} onKeyUp={event => {
+                                                event.preventDefault(); event.stopPropagation();
+                                                const shortcut = capturedRef.current;
+                                                if (!shortcut || ["Control", "Shift", "Alt"].includes(event.key)) return;
+                                                const conflict = COMMANDS.find(item => item.id !== command.id && draft.shortcuts[item.id] === shortcut);
+                                                if (conflict) { setHotkeyError(`Сочетание уже используется: ${conflict.name}.`); capturedRef.current = ""; return; }
+                                                setDraft({ ...draft, shortcuts: { ...draft.shortcuts, [command.id]: shortcut } }); setRecording(null); setHotkeyError(""); capturedRef.current = "";
+                                            }} /></span> : <><span className="hotkeys-value"><span className="hotkeys-badge">{formatShortcut(draft.shortcuts[command.id])}</span></span>
+                                            <Button variant="tertiary" onClick={() => { setRecording(command.id); setCapturedShortcut(""); capturedRef.current = ""; setHotkeyError(""); }}>Изменить</Button></>}
+                                        </div>)}</section> : null;
+                                    })}
+                                    {!COMMANDS.some(command => command.name.toLocaleLowerCase("ru").includes(hotkeySearch.trim().toLocaleLowerCase("ru"))) && <p>Команды не найдены.</p>}
+                                    {hotkeyError && <p role="alert" className="error">{hotkeyError}</p>}
+                                </div>
+                            )}
                             {active === "general" && (
                                 <div className="settings-standard-groups">
                                     <section className="settings-group">
@@ -1418,17 +1491,18 @@ export function SettingsDialog({
                                     </section>
                                 </div>
                             )}
-                            <p className="settings-default-hint">
-                                <Info size={16} aria-hidden="true" />
-                                Все изменённые параметры «по умолчанию» будут
-                                применяться к новым проектам.
-                            </p>
+
+                        </div>
+                        <div className="settings-scroll-edge is-top" style={{ opacity: scrollEdges.top }} aria-hidden="true"><span /><span /><span /></div>
+                        <div className="settings-scroll-edge is-bottom" style={{ opacity: scrollEdges.bottom }} aria-hidden="true"><span /><span /><span /></div>
                         </div>
                         <Scrollbar
                             orientation="vertical"
                             targetRef={contentRef}
                             ariaLabel="Прокрутка раздела настроек"
                         />
+                    </div>
+                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)." : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам."}</p>
                     </div>
                 </div>
                 <footer className="modal-actions settings-footer">
@@ -1452,6 +1526,7 @@ export function SettingsDialog({
                     </Button>
                 </footer>
             </section>
+            {resetHotkeysOpen && <HotkeyResetDialog onClose={() => setResetHotkeysOpen(false)} onConfirm={() => { setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } }); setRecording(null); setHotkeyError(""); setResetHotkeysOpen(false); }} />}
             {contactOpenError ? (
                 <div
                     className="modal-backdrop contact-error-backdrop"
@@ -1492,4 +1567,28 @@ export function SettingsDialog({
             ) : null}
         </div>
     );
+}
+
+function HotkeyResetDialog({ onClose, onConfirm }: { onClose: () => void; onConfirm: () => void }) {
+    const dialog = useRef<HTMLElement>(null);
+    useEffect(() => {
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        dialog.current?.focus();
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); onClose(); return; }
+            if (event.key !== "Tab" || !dialog.current) return;
+            const buttons = Array.from(dialog.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+            const first = buttons[0], last = buttons[buttons.length - 1];
+            if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { event.preventDefault(); last?.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        };
+        window.addEventListener("keydown", onKey, true);
+        return () => { window.removeEventListener("keydown", onKey, true); previous?.focus(); };
+    }, [onClose]);
+    return <div className="modal-backdrop contact-error-backdrop" role="presentation"><section ref={dialog} tabIndex={-1} className="modal result-modal" role="alertdialog" aria-modal="true" aria-labelledby="hotkey-reset-title" aria-describedby="hotkey-reset-description">
+        <header className="result-header"><h2 id="hotkey-reset-title">Сбросить горячие клавиши?</h2><Button variant="ghost" aria-label="Закрыть" onClick={onClose}><X size={16} aria-hidden="true" /></Button></header>
+        <p id="hotkey-reset-description">Все назначенные вами комбинации вернутся к значениям по умолчанию.</p>
+        <MessageBox variant="warning" title="Сброс отменить нельзя" text="Сохранить текущую конфигурацию после сброса невозможно, текущие настройки будут утеряны." />
+        <footer className="modal-actions"><Button variant="secondary" onClick={onClose}>Отменить</Button><Button variant="danger" onClick={onConfirm}>Сбросить</Button></footer>
+    </section></div>;
 }

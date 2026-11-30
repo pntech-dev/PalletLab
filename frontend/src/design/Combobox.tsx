@@ -6,6 +6,7 @@ import { Scrollbar } from "./Scrollbar";
 export type ComboboxOption<T extends string = string> = {
     value: T;
     label: string;
+    shortcut?: string;
 };
 
 type ComboboxProps<T extends string = string> = {
@@ -310,7 +311,8 @@ export function Combobox<T extends string = string>({
                                               commitSelection(option)
                                           }
                                       >
-                                          {option.label}
+                                          <span>{option.label}</span>
+                                          {option.shortcut && <kbd className="ui-combobox-shortcut">{option.shortcut}</kbd>}
                                       </button>
                                   );
                               })}

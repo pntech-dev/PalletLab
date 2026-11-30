@@ -1,3 +1,4 @@
+import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
 import {
     lazy,
     Suspense,
@@ -1556,7 +1557,7 @@ export function App() {
                 ]);
                 setUpdate(updateState);
                 setLastUpdateCheck(updateState.lastCheckedAt ?? null);
-                setSettings(loadedSettings);
+                setSettings({ ...loadedSettings, shortcuts: normalizeShortcuts(loadedSettings.shortcuts) });
                 const defaultWithSettings = projectWithDefaults(
                     defaultProject as Project,
                     loadedSettings,
@@ -2808,17 +2809,34 @@ export function App() {
                 }
                 return;
             }
-            if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-            // `key` follows the active keyboard layout (for example, "я" under a
-            // Russian layout). `code` denotes the physical Z/Y key and therefore
-            // makes project history shortcuts layout-independent.
-            if (event.code === "KeyZ") {
-                event.preventDefault();
-                if (event.shiftKey) redo();
-                else undo();
-            } else if (event.code === "KeyY") {
-                event.preventDefault();
-                redo();
+            if (event.repeat || event.isComposing || document.querySelector(".modal-backdrop")) return;
+            const target = event.target;
+            if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
+            const shortcut = shortcutFromEvent(event);
+            const command = COMMANDS.find(item => settings.shortcuts[item.id] === shortcut);
+            if (!command) return;
+            event.preventDefault();
+            const tool = (id: string) => { const item = toolbarItems.find(entry => entry.id === id); if (item && !item.disabled) item.onClick(); };
+            switch (command.id) {
+                case "open": if (status) void openProject(); break;
+                case "save": if (project && !saving && hasUnsavedChanges) void saveProject(); break;
+                case "saveAs": if (project && !saving) void saveProject(true); break;
+                case "import": if (status && !stepImportPhase(stepImport?.state, stepModel !== null, stepRestoreError !== null)) void importStepModel(); break;
+                case "export": if (project && !exporting) openExportSetup(); break;
+                case "settings": if (status) { setSettingsInitialSection("general"); setSettingsOpen(true); } break;
+                case "reset": if (project) setResetOpen(true); break;
+                case "back": undo(); break;
+                case "forward": redo(); break;
+                case "addBeam": tool("add-beam"); break;
+                case "deleteBeam": tool("delete-beam"); break;
+                case "sectionBeam": tool("section-beam"); break;
+                case "dimension": tool("dimension-edit"); break;
+                case "addLayer": if (project) addLayer(); break;
+                case "fit": if (project) setFitRequest(value => value + 1); break;
+                case "fullscreen": toggleViewportExpanded(); break;
+                case "isometric": case "top": case "front": case "side":
+                    if (project) { setCamera(command.id); setCameraRequest(value => value + 1); updateProject({ ...project, view: { ...project.view, camera: command.id } }); }
+                    break;
             }
         };
         // Capture runs before the browser applies native undo/redo to an input.
@@ -3792,13 +3810,15 @@ export function App() {
         },
     ];
 
+    const shortcutHint = (id: CommandId) => formatShortcut(settings.shortcuts[id]);
+    const toolbarShortcut: Record<string, CommandId> = { "add-layer": "addLayer", undo: "back", redo: "forward", "add-beam": "addBeam", "delete-beam": "deleteBeam", "section-beam": "sectionBeam", "dimension-edit": "dimension" };
     const renderToolButton = (
         item: ToolbarToolItem,
         labelsExpanded: boolean,
         animateLabel: boolean,
         standalone = false,
     ) => (
-        <Tooltip key={item.id} content={item.tooltip}>
+        <Tooltip key={item.id} content={item.tooltip} shortcut={toolbarShortcut[item.id] ? shortcutHint(toolbarShortcut[item.id]) : undefined}>
             <button
                 type="button"
                 className={[
@@ -3937,7 +3957,7 @@ export function App() {
 
     const cameraCombobox = (
         <Tooltip
-            content="Выбрать стандартный ракурс камеры"
+            content="Выбрать стандартный ракурс камеры" shortcut={["isometric", "top", "front", "side"].map(id => shortcutHint(id as CommandId)).join(" / ")}
             disabled={cameraMenuOpen}
         >
             <Combobox
@@ -3946,7 +3966,7 @@ export function App() {
                 ariaLabel="Вид камеры"
                 disabled={!project}
                 onOpenChange={setCameraMenuOpen}
-                options={cameraOptions}
+                options={cameraOptions.map(option => ({ ...option, shortcut: formatShortcut(settings.shortcuts[option.value]) }))}
                 onChange={(preset) => {
                     if (!project) return;
                     setCamera(preset);
@@ -3962,6 +3982,7 @@ export function App() {
 
     const fullscreenButton = (
         <Tooltip
+            shortcut={shortcutHint("fullscreen")}
             content={
                 viewportExpanded
                     ? "Свернуть область просмотра в обычный режим"
@@ -4130,7 +4151,7 @@ export function App() {
                         className="app-actions"
                         aria-label="Действия с проектом"
                     >
-                        <Tooltip content="Открыть сохранённый проект поддона">
+                        <Tooltip content="Открыть сохранённый проект поддона" shortcut={shortcutHint("open")}>
                             <Button
                                 variant="ghost"
                                 onClick={openProject}
@@ -4144,7 +4165,7 @@ export function App() {
                                 Открыть
                             </Button>
                         </Tooltip>
-                        <Tooltip content="Сохранить изменения в текущем проекте">
+                        <Tooltip content="Сохранить изменения в текущем проекте" shortcut={shortcutHint("save")}>
                             <Button
                                 variant="ghost"
                                 onClick={() => void saveProject()}
@@ -4160,7 +4181,7 @@ export function App() {
                                 Сохранить
                             </Button>
                         </Tooltip>
-                        <Tooltip content="Сохранить проект в новый файл">
+                        <Tooltip content="Сохранить проект в новый файл" shortcut={shortcutHint("saveAs")}>
                             <Button
                                 variant="ghost"
                                 onClick={() => void saveProject(true)}
@@ -4178,7 +4199,7 @@ export function App() {
                             className="app-header-separator"
                             aria-hidden="true"
                         />
-                        <Tooltip content="Загрузить 3D-модель изделия в формате STEP для создания поддона">
+                        <Tooltip content="Загрузить 3D-модель изделия в формате STEP для создания поддона" shortcut={shortcutHint("import")}>
                             <Button
                                 variant="ghost"
                                 onClick={() => void importStepModel()}
@@ -4203,7 +4224,7 @@ export function App() {
                             className="app-header-separator"
                             aria-hidden="true"
                         />
-                        <Tooltip content="Настроить и выполнить экспорт поддона и чертежей">
+                        <Tooltip content="Настроить и выполнить экспорт поддона и чертежей" shortcut={shortcutHint("export")}>
                             <Button
                                 variant="ghost"
                                 onClick={openExportSetup}
@@ -4231,7 +4252,7 @@ export function App() {
                         </Tooltip>
                     ) : null}
                     <Tooltip
-                        content="Открыть настройки программы, 3D-вида и шаблонов CAD"
+                        content="Открыть настройки программы, 3D-вида и шаблонов CAD" shortcut={shortcutHint("settings")}
                         className="app-settings-button"
                     >
                         <Button
@@ -4434,7 +4455,7 @@ export function App() {
                                             </div>
                                         </div>
                                         <Tooltip
-                                            content="Добавить новый слой поверх остальных слоёв поддона"
+                                            content="Добавить новый слой поверх остальных слоёв поддона" shortcut={shortcutHint("addLayer")}
                                             className="ui-tooltip-trigger--full"
                                         >
                                             <button
@@ -5187,7 +5208,7 @@ export function App() {
                                             Все размеры указаны в миллиметрах
                                         </p>
                                         <Tooltip
-                                            content="Вернуть конфигурацию поддона к параметрам по умолчанию"
+                                            content="Вернуть конфигурацию поддона к параметрам по умолчанию" shortcut={shortcutHint("reset")}
                                             side="top"
                                         >
                                             <button
@@ -5388,7 +5409,7 @@ export function App() {
                                             }
                                             fitViewControl={
                                                 <Tooltip
-                                                    content="Поместить поддон и модель целиком в центр кадра"
+                                                    content="Поместить поддон и модель целиком в центр кадра" shortcut={shortcutHint("fit")}
                                                     side="top"
                                                 >
                                                     <button

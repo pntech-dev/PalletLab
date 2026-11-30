@@ -339,6 +339,15 @@ def test_web_api_uses_saved_solidworks_drawing_template(monkeypatch, tmp_path) -
     assert received == [({"project": "payload"}, "solidworks", "assembly", str(tmp_path), "drawing.drwdot", False)]
 
 
+def test_save_as_uses_distinct_dialog_mode(monkeypatch) -> None:
+    api = WebApplicationApi()
+    modes = []
+    monkeypatch.setattr(api, "_choose_file", lambda mode: modes.append(mode) or None)
+    assert api.save_project({}, save_as=True) == {"ok": False, "cancelled": True}
+    assert api.save_project({}) == {"ok": False, "cancelled": True}
+    assert modes == ["save_as", "save"]
+
+
 def test_application_settings_persist_and_do_not_replace_cad_settings(tmp_path) -> None:
     store = _WebSettings(tmp_path / "settings.json")
     assert store.save_drawing_template("kompas", "drawing.cdt")
@@ -356,6 +365,16 @@ def test_application_settings_persist_and_do_not_replace_cad_settings(tmp_path) 
     assert not store.save_application_settings({**settings, "modelTransparency": 101})
     assert not store.save_application_settings({**settings, "modelTransparency": "45"})
     assert store.application_settings() == settings
+
+
+def test_shortcuts_persist_with_application_settings(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    store = _WebSettings(path)
+    settings = store.application_settings()
+    assert "shortcuts" not in settings
+    settings["shortcuts"] = {"open": "Alt+KeyO", "fit": "KeyQ"}
+    assert store.save_application_settings(settings)
+    assert _WebSettings(path).application_settings()["shortcuts"] == settings["shortcuts"]
 
 
 def test_export_directory_defaults_to_desktop_and_migrates_existing_settings(tmp_path, monkeypatch) -> None:
