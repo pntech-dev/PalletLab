@@ -45,6 +45,7 @@ import {
     type BeamReferenceFace,
 } from "./manualBeamBetween";
 import { manualSectionForSupport } from "./manualBeamSection";
+import { matchLayerEnvelope, rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
 import { Button } from "./design/Button";
 import { Checkbox } from "./design/Checkbox";
@@ -172,19 +173,6 @@ type ManualBeam = {
     start_point?: number[] | null;
     [key: string]: unknown;
 };
-
-function rawPalletSize(direction: Direction): number {
-    return (
-        direction.margin_start +
-        direction.first_edge_to_support +
-        direction.support_distances.reduce(
-            (total, distance) => total + distance,
-            0,
-        ) +
-        direction.last_support_to_edge +
-        direction.margin_end
-    );
-}
 
 function palletDetails(beams: ViewportBeam[]) {
     const groups = new Map<
@@ -2701,6 +2689,20 @@ export function App() {
         }
     }
 
+    const lastFocusViaPointer = useRef(false);
+    useEffect(() => {
+        const pointer = () => { lastFocusViaPointer.current = true; };
+        const keyboard = (event: KeyboardEvent) => {
+            if (event.key === "Tab" || event.key.startsWith("Arrow")) lastFocusViaPointer.current = false;
+        };
+        window.addEventListener("pointerdown", pointer, true);
+        window.addEventListener("keydown", keyboard, true);
+        return () => {
+            window.removeEventListener("pointerdown", pointer, true);
+            window.removeEventListener("keydown", keyboard, true);
+        };
+    }, []);
+
     useEffect(() => {
         const handleKeyboardShortcut = (event: KeyboardEvent) => {
             if (
@@ -2805,6 +2807,11 @@ export function App() {
             const command = COMMANDS.find(item => settings.shortcuts[item.id] === shortcut);
             if (!command) return;
             event.preventDefault();
+            if (lastFocusViaPointer.current && target instanceof HTMLElement &&
+                target.matches("button, [role='button'], [role='switch'], [role='combobox']")) {
+                target.blur();
+                lastFocusViaPointer.current = false;
+            }
             const tool = (id: string) => { const item = toolbarItems.find(entry => entry.id === id); if (item && !item.disabled) item.onClick(); };
             switch (command.id) {
                 case "open": if (status) void openProject(); break;
@@ -2892,22 +2899,26 @@ export function App() {
             );
             return;
         }
+        if (project.pallet.layers.some((item, layerIndex) =>
+            layerIndex !== index && item.axis === layer.axis &&
+            !matchLayerEnvelope(item.direction, targetRawSize)
+        )) {
+            showViewportToolError(
+                "Поддон слишком короткий для опор другого слоя. Сначала измените расстояния в этом слое.",
+            );
+            return;
+        }
         const layers = project.pallet.layers.map((item, layerIndex) => {
             if (layerIndex === index) {
                 return { ...item, direction: updatedDirection };
             }
             if (item.axis !== layer.axis) return item;
 
-            // Parallel layers may use different support grids, but they form one
-            // pallet envelope. Keep their grids intact and move only the dependent
-            // end margin, matching the established legacy editor behaviour.
-            const marginEnd =
-                item.direction.margin_end +
-                targetRawSize -
-                rawPalletSize(item.direction);
+            // Parallel layers share the envelope and external margins, while
+            // their last support may have a different distance to the edge.
             return {
                 ...item,
-                direction: { ...item.direction, margin_end: marginEnd },
+                direction: matchLayerEnvelope(item.direction, targetRawSize)!,
             };
         });
         setProject({
@@ -3946,7 +3957,7 @@ export function App() {
 
     const cameraCombobox = (
         <Tooltip
-            content="Выбрать стандартный ракурс камеры" shortcut={["isometric", "top", "front", "side"].map(id => shortcutHint(id as CommandId)).join(" / ")}
+            content="Выбрать стандартный ракурс камеры" shortcut={cameraOptions.map(option => ({ label: option.label, key: shortcutHint(option.value) }))}
             disabled={cameraMenuOpen}
         >
             <Combobox
@@ -3955,7 +3966,7 @@ export function App() {
                 ariaLabel="Вид камеры"
                 disabled={!project}
                 onOpenChange={setCameraMenuOpen}
-                options={cameraOptions.map(option => ({ ...option, shortcut: formatShortcut(settings.shortcuts[option.value]) }))}
+                options={cameraOptions}
                 onChange={(preset) => {
                     if (!project) return;
                     setCamera(preset);

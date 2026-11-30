@@ -26,3 +26,14 @@ test("migrates old history shortcuts and preserves custom choices", () => {
     assert.equal(normalizeShortcuts(undefined).back, "Ctrl+KeyZ");
     assert.equal(normalizeShortcuts(undefined).forward, "Ctrl+KeyY");
 });
+
+test("camera defaults use digits and migrate only unmodified, non-conflicting bindings", () => {
+    assert.deepEqual([DEFAULT_SHORTCUTS.isometric, DEFAULT_SHORTCUTS.top, DEFAULT_SHORTCUTS.front, DEFAULT_SHORTCUTS.side], ["Digit1", "Digit2", "Digit3", "Digit4"]);
+    const old = { ...DEFAULT_SHORTCUTS, isometric: "Numpad0", top: "Numpad1", front: "Alt+KeyA", side: "Numpad3", fit: "Digit4" };
+    const migrated = normalizeShortcuts(old);
+    assert.equal(migrated.isometric, "Digit1");
+    assert.equal(migrated.top, "Digit2");
+    assert.equal(migrated.front, "Alt+KeyA");
+    assert.equal(migrated.side, "Numpad3");
+    assert.equal(migrated.fit, "Digit4");
+});

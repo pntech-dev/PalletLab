@@ -20,10 +20,12 @@ import {
 
 export type { TooltipAlign, TooltipSide } from "./tooltipPlacement";
 
+type TooltipShortcut = string | readonly { label: string; key: string }[];
+
 type ActiveTooltip = {
     id: string;
     content: string;
-    shortcut?: string;
+    shortcut?: TooltipShortcut;
     trigger: HTMLElement;
     side: TooltipSide;
     sideOffset: number;
@@ -35,7 +37,7 @@ type TooltipContextValue = {
     delay: number;
     activeId: string | null;
     show: (item: ActiveTooltip, immediate?: boolean) => void;
-    updateContent: (id: string, content: string, shortcut?: string) => void;
+    updateContent: (id: string, content: string, shortcut?: TooltipShortcut) => void;
     hide: (id: string, immediate?: boolean) => void;
 };
 
@@ -140,13 +142,13 @@ export function TooltipProvider({
         [clearTimers, delay],
     );
 
-    const updateContent = useCallback((id: string, content: string, shortcut?: string) => {
+    const updateContent = useCallback((id: string, content: string, shortcut?: TooltipShortcut) => {
         if (activeIdRef.current !== id) return;
         setDisplayedText((current) =>
             current === content ? current : content,
         );
         setActive((current) =>
-            current && current.id === id && (current.content !== content || current.shortcut !== shortcut)
+            current && current.id === id && (current.content !== content || JSON.stringify(current.shortcut) !== JSON.stringify(shortcut))
                 ? { ...current, content, shortcut }
                 : current,
         );
@@ -296,7 +298,17 @@ export function TooltipProvider({
                     data-side={active?.side ?? "bottom"}
                 >
                     {displayedText}
-                    {active?.shortcut && <kbd className="ui-tooltip-shortcut">{active.shortcut}</kbd>}
+                    {typeof active?.shortcut === "string" ? (
+                        <kbd className="ui-tooltip-shortcut">{active.shortcut}</kbd>
+                    ) : active?.shortcut ? (
+                        <span className="ui-tooltip-shortcuts">
+                            {active.shortcut.map(({ label, key }) => (
+                                <span className="ui-tooltip-shortcut-item" key={label}>
+                                    <kbd className="ui-tooltip-shortcut">{key}</kbd><span>– {label}</span>
+                                </span>
+                            ))}
+                        </span>
+                    ) : null}
                 </div>,
                 document.body,
             )}
@@ -306,7 +318,7 @@ export function TooltipProvider({
 
 type TooltipProps = {
     content: string;
-    shortcut?: string;
+    shortcut?: TooltipShortcut;
     side?: TooltipSide;
     sideOffset?: number;
     align?: TooltipAlign;

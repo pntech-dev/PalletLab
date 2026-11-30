@@ -386,18 +386,18 @@ function Camera({
             isometric: [
                 x + distance * 0.9,
                 y + distance * 0.675,
-                z - distance * 0.9,
+                z + distance * 0.9,
             ],
             // Do not place the camera exactly at the orbit pole. At the pole an
             // orbit has no horizontal direction, so a left-drag can appear locked to
             // one axis. This remains visually a top view while preserving full orbit.
-            top: [x, y + distance * 1.35, z - distance * 0.08],
+            top: [x, y + distance * 1.35, z + distance * 0.08],
             // Keep the eye level with the pallet centre for a true end elevation.
             // The frontend's mapped axes put the longitudinal view on world Z.
-            front: [x, y, z - distance],
+            front: [x, y, z + distance],
             side: [x + distance, y, z],
         };
-        if (preset === "top") camera.up.set(0, 0, 1);
+        if (preset === "top") camera.up.set(0, 0, -1);
         else camera.up.set(0, 1, 0);
         camera.position.set(...positions[preset]);
         camera.lookAt(x, y, z);
@@ -497,7 +497,10 @@ function FitCamera({
             return;
         camera.position.copy(target.addScaledVector(direction, -distance));
         camera.lookAt(...bounds.center);
-    }, [bounds, camera, fitRequest, sizeReady]);
+    }, [
+        camera, fitRequest, sizeReady,
+        ...bounds.min, ...bounds.max,
+    ]);
 
     return null;
 }

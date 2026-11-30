@@ -15,10 +15,10 @@ export const COMMANDS = [
     { id: "addLayer", group: "Редактирование", name: "Добавить новый слой", shortcut: "KeyL" },
     { id: "fit", group: "Вид и навигация", name: "Вписать поддон", shortcut: "KeyQ" },
     { id: "fullscreen", group: "Вид и навигация", name: "Полноэкранный режим / Выход из полноэкранного режима", shortcut: "KeyF" },
-    { id: "isometric", group: "Вид и навигация", name: "Вид: Изометрия", shortcut: "Numpad0" },
-    { id: "top", group: "Вид и навигация", name: "Вид: Сверху", shortcut: "Numpad1" },
-    { id: "front", group: "Вид и навигация", name: "Вид: Спереди", shortcut: "Numpad2" },
-    { id: "side", group: "Вид и навигация", name: "Вид: Сбоку", shortcut: "Numpad3" },
+    { id: "isometric", group: "Вид и навигация", name: "Вид: Изометрия", shortcut: "Digit1" },
+    { id: "top", group: "Вид и навигация", name: "Вид: Сверху", shortcut: "Digit2" },
+    { id: "front", group: "Вид и навигация", name: "Вид: Спереди", shortcut: "Digit3" },
+    { id: "side", group: "Вид и навигация", name: "Вид: Сбоку", shortcut: "Digit4" },
 ] as const;
 export type CommandId = typeof COMMANDS[number]["id"];
 export type Shortcuts = Record<CommandId, string>;
@@ -37,6 +37,18 @@ export function normalizeShortcuts(value: unknown): Shortcuts {
     if ("undo" in input) {
         if (input.back === "ArrowLeft") input.back = input.undo;
         if (input.forward === "ArrowRight" && !Object.entries(input).some(([id, shortcut]) => id !== "forward" && id !== "undo" && shortcut === "Ctrl+KeyY")) input.forward = "Ctrl+KeyY";
+    }
+    // Update only the former defaults. Preserve custom bindings and avoid
+    // stealing a digit already assigned to another command.
+    for (const [id, oldValue, newValue] of [
+        ["isometric", "Numpad0", "Digit1"],
+        ["top", "Numpad1", "Digit2"],
+        ["front", "Numpad2", "Digit3"],
+        ["side", "Numpad3", "Digit4"],
+    ] as const) {
+        if (input[id] === oldValue && !Object.entries(input).some(
+            ([other, shortcut]) => other !== id && shortcut === newValue,
+        )) input[id] = newValue;
     }
     const result = { ...DEFAULT_SHORTCUTS };
     for (const command of COMMANDS) {
