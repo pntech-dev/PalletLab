@@ -4,12 +4,14 @@ import { OrbitControls } from "@react-three/drei/core/OrbitControls";
 import { Line } from "@react-three/drei/core/Line";
 import { Html } from "@react-three/drei/web/Html";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
     CanvasTexture,
     DoubleSide,
     LinearFilter,
     MathUtils,
     PerspectiveCamera,
+    SRGBColorSpace,
     Vector3,
 } from "three";
 import {
@@ -42,7 +44,9 @@ import { ViewportTip } from "./design/ViewportTip";
 import { placeViewportHint, type Rect } from "./viewportHintPlacement";
 import { betweenFaces, referenceFaceFromNormal } from "./manualBeamBetween";
 import { reflectSceneBounds, reflectScenePoint } from "./viewportCoordinates";
+import { applyCameraPreset, classifyCameraView, type CameraPreset } from "./viewportCamera";
 export type { StepModelGeometry as StepModelSnapshot } from "./stepModelGeometry";
+export type { CameraPreset } from "./viewportCamera";
 
 const StepModelViewport = lazy(() => import("./StepModelViewport"));
 
@@ -59,7 +63,6 @@ export type ViewportBeam = {
 };
 export type ViewportPoint = [number, number, number];
 export type ViewportFaceNormal = [number, number, number];
-export type CameraPreset = "isometric" | "top" | "front" | "side";
 export type ViewportDimension = {
     layerId: string;
     axis: "length" | "width";
@@ -354,15 +357,33 @@ type ViewportBounds = {
     max: [number, number, number];
 };
 
-function ViewportOrbitControls({ bounds }: { bounds: ViewportBounds }) {
+function ViewportOrbitControls({ bounds, onViewChange }: {
+    bounds: ViewportBounds;
+    onViewChange?: (view: CameraPreset) => void;
+}) {
     const canvas = useThree((state) => state.gl.domElement);
+    const camera = useThree((state) => state.camera);
+    const controls = useRef<OrbitControlsImpl | null>(null);
+    const lastView = useRef<CameraPreset | null>(null);
+    const direction = useMemo(() => new Vector3(), []);
+    const reportView = useCallback(() => {
+        if (!controls.current || !onViewChange) return;
+        direction.subVectors(camera.position, controls.current.target);
+        const view = classifyCameraView(direction, lastView.current ?? "isometric");
+        if (view !== lastView.current) {
+            lastView.current = view;
+            onViewChange(view);
+        }
+    }, [camera, direction, onViewChange]);
     return (
         <OrbitControls
+            ref={controls}
             makeDefault
             domElement={canvas}
             target={bounds.center}
             minPolarAngle={0.03}
             maxPolarAngle={Math.PI - 0.03}
+            onChange={reportView}
         />
     );
 }
@@ -378,29 +399,7 @@ function Camera({
 }) {
     const { camera } = useThree();
     useEffect(() => {
-        const [x, y, z] = bounds.center;
-        const distance = Math.max(3, bounds.span * 1.45);
-        const positions: Record<CameraPreset, [number, number, number]> = {
-            // A slightly closer default makes the pallet easier to inspect without
-            // sacrificing the breathing room needed for dimensions.
-            isometric: [
-                x + distance * 0.9,
-                y + distance * 0.675,
-                z + distance * 0.9,
-            ],
-            // Do not place the camera exactly at the orbit pole. At the pole an
-            // orbit has no horizontal direction, so a left-drag can appear locked to
-            // one axis. This remains visually a top view while preserving full orbit.
-            top: [x, y + distance * 1.35, z + distance * 0.08],
-            // Keep the eye level with the pallet centre for a true end elevation.
-            // The frontend's mapped axes put the longitudinal view on world Z.
-            front: [x, y, z + distance],
-            side: [x + distance, y, z],
-        };
-        if (preset === "top") camera.up.set(0, 0, -1);
-        else camera.up.set(0, 1, 0);
-        camera.position.set(...positions[preset]);
-        camera.lookAt(x, y, z);
+        applyCameraPreset(camera, preset, bounds.center, bounds.span);
         // Recalculation changes pallet bounds after every editor command. Do not
         // treat that as a camera command: retain the user's current orbit until a
         // preset is explicitly selected.
@@ -555,6 +554,7 @@ function DimensionLabel({
     position,
     dimension,
     canEdit,
+    hovered,
     onSelect,
     onHover,
 }: {
@@ -562,32 +562,37 @@ function DimensionLabel({
     position: [number, number, number];
     dimension: ViewportDimension;
     canEdit: boolean;
+    hovered: boolean;
     onSelect: (dimension: ViewportDimension) => void;
     onHover: (dimension: ViewportDimension | null) => void;
 }) {
     const texture = useMemo(() => {
         const canvas = document.createElement("canvas");
-        canvas.width = 112;
-        canvas.height = 42;
+        canvas.width = 168;
+        canvas.height = 60;
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Невозможно создать подписи размеров.");
-        context.fillStyle = "rgba(255, 255, 255, 0.76)";
-        context.roundRect(2, 2, 108, 38, 6);
+        context.fillStyle = hovered ? "#eff6ff" : "rgba(255, 255, 255, 0.96)";
+        context.strokeStyle = hovered ? "#155dfc" : "#d4d4d4";
+        context.lineWidth = 2;
+        context.roundRect(3, 3, 162, 54, 12);
         context.fill();
-        context.fillStyle = "#183f52";
-        context.font = "600 21px system-ui, sans-serif";
+        context.stroke();
+        context.fillStyle = hovered ? "#1447e6" : "#404040";
+        context.font = '600 32px "Inter Variable", Inter, sans-serif';
         context.textAlign = "center";
         context.textBaseline = "middle";
-        context.fillText(value.toFixed(0), 56, 22);
+        context.fillText(value.toFixed(0), 84, 31, 142);
         const result = new CanvasTexture(canvas);
         result.minFilter = LinearFilter;
+        result.colorSpace = SRGBColorSpace;
         return result;
-    }, [value]);
+    }, [value, hovered]);
     useEffect(() => () => texture.dispose(), [texture]);
     return (
         <sprite
             position={position}
-            scale={[0.235, 0.09, 1]}
+            scale={[0.235, 0.084, 1]}
             renderOrder={10}
             onClick={(event) => {
                 event.stopPropagation();
@@ -606,7 +611,43 @@ function DimensionLabel({
                 transparent
                 depthTest={false}
                 depthWrite={false}
+                toneMapped={false}
             />
+        </sprite>
+    );
+}
+
+function SupportPointMarker({ position }: { position: ViewportPoint }) {
+    const texture = useMemo(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 96;
+        canvas.height = 96;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Невозможно создать маркер опоры.");
+        context.beginPath();
+        context.arc(48, 48, 43, 0, Math.PI * 2);
+        context.fillStyle = "rgba(21, 93, 252, 0.16)";
+        context.fill();
+        context.beginPath();
+        context.arc(48, 48, 29, 0, Math.PI * 2);
+        context.fillStyle = "#155dfc";
+        context.fill();
+        context.lineWidth = 5;
+        context.strokeStyle = "#fff";
+        context.stroke();
+        context.beginPath();
+        context.arc(48, 48, 6, 0, Math.PI * 2);
+        context.fillStyle = "#fff";
+        context.fill();
+        const result = new CanvasTexture(canvas);
+        result.minFilter = LinearFilter;
+        result.colorSpace = SRGBColorSpace;
+        return result;
+    }, []);
+    useEffect(() => () => texture.dispose(), [texture]);
+    return (
+        <sprite position={position} scale={[0.22, 0.22, 1]} renderOrder={20} raycast={() => null}>
+            <spriteMaterial map={texture} transparent depthTest={false} depthWrite={false} toneMapped={false} />
         </sprite>
     );
 }
@@ -643,9 +684,9 @@ function BeamFaceOverlay({ reference, hovered = false }: { reference: ManualRefe
                 }
             />
             <meshBasicMaterial
-                color={hovered ? "#ffba63" : "#e07822"}
+                color={hovered ? "#51a2ff" : "#155dfc"}
                 transparent
-                opacity={hovered ? 0.65 : 0.82}
+                opacity={hovered ? 0.42 : 0.58}
                 depthTest={false}
                 depthWrite={false}
             />
@@ -658,6 +699,7 @@ export default function PalletViewport({
     dimensions,
     preset,
     presetRequest,
+    onViewChange,
     fitRequest,
     stepModel,
     stepModelGeneration = 0,
@@ -713,6 +755,7 @@ export default function PalletViewport({
     dimensions: ViewportDimension[];
     preset: CameraPreset;
     presetRequest: number;
+    onViewChange?: (view: CameraPreset) => void;
     fitRequest: number;
     stepModel?: StepModelSnapshot | null;
     stepModelGeneration?: number;
@@ -1594,18 +1637,10 @@ export default function PalletViewport({
                     : null}
                 {showDetails && showPallet
                     ? manualSupports.slice(0, 1).map(({ beam, point }) => (
-                          <mesh
+                          <SupportPointMarker
                               key={`manual-point:${beam.layerId}:${beam.layerIndex}`}
                               position={[point[0], point[1] + 0.08, point[2]]}
-                              renderOrder={20}
-                          >
-                              <sphereGeometry args={[0.07, 16, 12]} />
-                              <meshStandardMaterial
-                                  color="#e07822"
-                                  emissive="#7a3307"
-                                  depthTest={false}
-                              />
-                          </mesh>
+                          />
                       ))
                     : null}
                 {showDetails && showPallet && manualReference ? (
@@ -1624,9 +1659,9 @@ export default function PalletViewport({
                     <mesh position={manualPreview.position}>
                         <boxGeometry args={manualPreview.size} />
                         <meshStandardMaterial
-                            color="#36b778"
+                            color="#2b7fff"
                             transparent
-                            opacity={0.42}
+                            opacity={0.34}
                             depthWrite={false}
                         />
                     </mesh>
@@ -1712,8 +1747,8 @@ export default function PalletViewport({
                               end[1] - start[1],
                               end[2] - start[2],
                           );
-                          const arrowLength = Math.min(0.08, length / 8);
-                          const arrowHalfWidth = arrowLength * 0.25;
+                          const arrowLength = Math.min(0.055, length / 8);
+                          const arrowHalfWidth = arrowLength * 0.35;
                           const unit: [number, number, number] = [
                               (end[0] - start[0]) / length,
                               (end[1] - start[1]) / length,
@@ -1772,23 +1807,27 @@ export default function PalletViewport({
                           const endExtension = dimension.endExtension
                               ? point(dimension.endExtension)
                               : defaultExtension(end);
-                          const dimensionColor = isHovered
-                              ? "#e07822"
+                          const dimensionColor = isHovered || isSelected
+                              ? "#155dfc"
                               : dimension.editable
-                                ? "#315b6c"
-                                : "#718087";
+                                ? "#525252"
+                                : "#a1a1a1";
                           return (
                               <group key={index}>
                                   <Line
                                       points={[startExtension, start]}
                                       color={dimensionColor}
                                       lineWidth={1}
+                                      transparent
+                                      opacity={0.65}
                                       side={DoubleSide}
                                   />
                                   <Line
                                       points={[endExtension, end]}
                                       color={dimensionColor}
                                       lineWidth={1}
+                                      transparent
+                                      opacity={0.65}
                                       side={DoubleSide}
                                   />
                                   <Line
@@ -1796,11 +1835,11 @@ export default function PalletViewport({
                                       color={dimensionColor}
                                       side={DoubleSide}
                                       lineWidth={
-                                          isHovered
-                                              ? 3
+                                          isHovered || isSelected
+                                              ? 2
                                               : dimension.editable
-                                                ? 2
-                                                : 1.5
+                                                ? 1.5
+                                                : 1
                                       }
                                   />
                                   <Line
@@ -1831,6 +1870,7 @@ export default function PalletViewport({
                                           position={middle}
                                           dimension={dimension}
                                           canEdit={dimensionEditing}
+                                          hovered={isHovered}
                                           onSelect={onSelectDimension}
                                           onHover={onHoverDimension}
                                       />
@@ -1876,7 +1916,7 @@ export default function PalletViewport({
                     </Suspense>
                 ) : null}
                 </group>
-                <ViewportOrbitControls key={preset} bounds={viewportBounds} />
+                <ViewportOrbitControls key={`${preset}:${presetRequest}`} bounds={viewportBounds} onViewChange={onViewChange} />
             </Canvas>
             <div className="viewport-navigation-guide">
                 <svg

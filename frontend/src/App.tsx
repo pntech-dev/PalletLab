@@ -651,6 +651,7 @@ export function App() {
     const layerFlipAnimations = useRef(new Map<string, Animation>());
     const [hiddenLayerIds, setHiddenLayerIds] = useState<string[]>([]);
     const [camera, setCamera] = useState<CameraPreset>("isometric");
+    const [detectedCamera, setDetectedCamera] = useState<CameraPreset>("isometric");
     const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
     const [viewportExpanded, setViewportExpanded] = useState(false);
     const [toolbarManualExpanded, setToolbarManualExpanded] = useState<
@@ -2833,7 +2834,7 @@ export function App() {
                 case "fit": if (project) setFitRequest(value => value + 1); break;
                 case "fullscreen": toggleViewportExpanded(); break;
                 case "isometric": case "top": case "front": case "side":
-                    if (project) { setCamera(command.id); setCameraRequest(value => value + 1); updateProject({ ...project, view: { ...project.view, camera: command.id } }); }
+                    selectCamera(command.id);
                     break;
             }
         };
@@ -3958,6 +3959,14 @@ export function App() {
         </Tooltip>
     );
 
+    function selectCamera(preset: CameraPreset) {
+        if (!project) return;
+        setCamera(preset);
+        setDetectedCamera(preset);
+        setCameraRequest((value) => value + 1);
+        updateProject({ ...project, view: { ...project.view, camera: preset } });
+    }
+
     const cameraCombobox = (
         <Tooltip
             content="Выбрать стандартный ракурс камеры" shortcut={cameraOptions.map(option => ({ label: option.label, key: shortcutHint(option.value) }))}
@@ -3965,20 +3974,13 @@ export function App() {
         >
             <Combobox
                 variant="surface"
-                value={camera}
+                value={detectedCamera}
                 ariaLabel="Вид камеры"
                 disabled={!project}
                 onOpenChange={setCameraMenuOpen}
                 options={cameraOptions}
-                onChange={(preset) => {
-                    if (!project) return;
-                    setCamera(preset);
-                    setCameraRequest((value) => value + 1);
-                    updateProject({
-                        ...project,
-                        view: { ...project.view, camera: preset },
-                    });
-                }}
+                onChange={selectCamera}
+                onReselect={selectCamera}
             />
         </Tooltip>
     );
@@ -5285,6 +5287,7 @@ export function App() {
                                             }
                                             preset={camera}
                                             presetRequest={cameraRequest}
+                                            onViewChange={setDetectedCamera}
                                             fitRequest={fitRequest}
                                             stepModelGeneration={
                                                 stepModelGeneration

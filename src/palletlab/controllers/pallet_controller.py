@@ -465,6 +465,25 @@ class PalletController:
                 False,
             )
             return None
+        # Reference faces define a measurement, not a physical support.  If a
+        # reference is removed, freeze the current beam position relative to
+        # the pallet origin before deleting the reference (also for the
+        # two-face midpoint mode).
+        rendered = {(beam.layer_id, beam.layer_index): beam for beam in result.beams_3d}
+        rebased_manual = []
+        for item in self.state.manual_beams:
+            if item.beam_id in selected_manual:
+                continue
+            if item.reference_support in removed_supports or item.second_reference_support in removed_supports:
+                beam = rendered.get((item.beam_id, 0))
+                if beam is None:
+                    self._on_error(CalculationError("Не удалось сохранить положение ручного бруса."), False)
+                    return None
+                distance = max(0.0, beam.x - beam.size_x / 2 if beam.orientation == "width"
+                               else beam.y - beam.size_y / 2)
+                item = replace(item, distance=distance, reference_support=None, reference_face=None,
+                               second_reference_support=None, second_reference_face=None)
+            rebased_manual.append(item)
         try:
             for layer_id, indices in selected_by_layer.items():
                 layer = self._layer_for(layer_id)
@@ -486,10 +505,7 @@ class PalletController:
         # All selected inputs have been validated above.  Only now mutate the
         # model, so a stale selection in one layer cannot partly delete beams
         # from another one.
-        if selected_manual:
-            self.state.manual_beams = [
-                beam for beam in self.state.manual_beams if beam.beam_id not in selected_manual
-            ]
+        self.state.manual_beams = rebased_manual
         for layer_id, updated in updated_inputs.items():
             selected = selected_by_layer[layer_id]
             self._replace_layer_input(layer_id, updated)
@@ -606,16 +622,6 @@ class PalletController:
         else:
             self.state.beam_sections = moved
 
-    @staticmethod
-    def _manual_support_keys(item: ManualBeamInput) -> tuple[LayerBeamKey, ...]:
-        """Return every persisted support identity used by a manual beam."""
-        supports = [item.first_support, item.second_support]
-        if item.reference_support is not None:
-            supports.append(item.reference_support)
-        if item.second_reference_support is not None:
-            supports.append(item.second_reference_support)
-        return tuple(supports)
-
     def _manual_beams_using_supports(
         self, supports: set[LayerBeamKey], *, ignored_ids: set[str] | None = None,
     ) -> set[str]:
@@ -624,7 +630,7 @@ class PalletController:
         return {
             item.beam_id
             for item in self.state.manual_beams
-            if item.beam_id not in ignored and any(key in supports for key in self._manual_support_keys(item))
+            if item.beam_id not in ignored and (item.first_support in supports or item.second_support in supports)
         }
 
     def _shift_manual_supports_after_insertion(self, layer_id: str, after_index: int) -> None:

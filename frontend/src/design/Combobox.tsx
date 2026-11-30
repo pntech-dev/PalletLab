@@ -14,6 +14,7 @@ type ComboboxProps<T extends string = string> = {
     value: T;
     options: readonly ComboboxOption<T>[];
     onChange: (value: T) => void;
+    onReselect?: (value: T) => void;
     placeholder?: string;
     disabled?: boolean;
     className?: string;
@@ -36,6 +37,7 @@ export function Combobox<T extends string = string>({
     value,
     options,
     onChange,
+    onReselect,
     placeholder = "",
     disabled = false,
     className = "",
@@ -74,6 +76,8 @@ export function Combobox<T extends string = string>({
         closeMenu(true);
         if (option.value !== value) {
             onChange(option.value);
+        } else {
+            onReselect?.(option.value);
         }
     }
 

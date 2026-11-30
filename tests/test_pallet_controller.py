@@ -408,6 +408,54 @@ def test_manual_beam_can_use_a_previous_manual_beam_as_its_reference():
     assert errors == []
 
 
+@pytest.mark.parametrize(("support_layer", "reference_face", "axis"), [
+    ("width", "x_max", 0), ("length", "y_max", 1),
+])
+def test_deleting_manual_reference_keeps_dependent_beam_in_place_and_round_trips(support_layer, reference_face, axis):
+    from palletlab.application.service import ApplicationService
+    from palletlab.core.persistence import project_to_dict
+
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    assert controller.add_manual_beam((support_layer, 0), (support_layer, 1), 1000, BeamSection(70, 50)) is not None
+    result = controller.add_manual_beam(
+        (support_layer, 0), (support_layer, 1), 100, BeamSection(70, 50),
+        reference_support=("manual-1", 0), reference_face=reference_face,
+    )
+    assert result is not None
+    before = next(beam for beam in result.beams_3d if beam.layer_id == "manual-2")
+    response = ApplicationService().delete_beams(project_to_dict(state), {"manual-1": [0]})
+    assert response["ok"], response
+    snapshot = response["snapshot"]
+    retained = next(beam for beam in snapshot["pallet"]["beams"] if beam["layerId"] == "manual-2")
+    assert retained["center"] == pytest.approx([before.x, before.y, before.z])
+    saved = snapshot["project"]["pallet"]["manual_beams"][0]
+    assert saved.get("reference") is None
+    expected_distance = before.x - before.size_x / 2 if axis == 0 else before.y - before.size_y / 2
+    assert saved["distance"] == pytest.approx(expected_distance)
+    reloaded = ApplicationService().calculate(snapshot["project"])
+    assert reloaded["ok"], reloaded
+    assert next(beam for beam in reloaded["snapshot"]["pallet"]["beams"]
+                if beam["layerId"] == "manual-2")["center"] == pytest.approx(retained["center"])
+    assert errors == []
+
+
+def test_deleting_manual_beam_still_rejects_actual_supported_beams():
+    from palletlab.application.service import ApplicationService
+
+    service = ApplicationService()
+    supports = [{"layerId": "length", "layerIndex": 1}, {"layerId": "length", "layerIndex": 2}]
+    first = service.add_manual_beam(service.default_project(), supports,
+                                    {"distance": 100, "section": {"height": 70, "width": 50}})
+    assert first["ok"], first
+    second = service.add_manual_beam(first["snapshot"]["project"],
+                                     [{"layerId": "manual-1", "layerIndex": 0},
+                                      {"layerId": "width", "layerIndex": 1}],
+                                     {"distance": 100, "section": {"height": 70, "width": 50}})
+    assert second["ok"], second
+    assert not service.delete_beams(second["snapshot"]["project"], {"manual-1": [0]})["ok"]
+
+
 @pytest.mark.parametrize(("layer", "axis", "first_face", "second_face"), [
     ("width", "x", "x_max", "x_min"), ("length", "y", "y_max", "y_min"),
 ])
@@ -465,7 +513,7 @@ def test_centered_manual_beam_rejects_faces_that_do_not_face_each_other():
     assert errors
 
 
-def test_centered_manual_beam_rejects_an_oversized_section_and_protects_both_references():
+def test_centered_manual_beam_rejects_an_oversized_section_and_keeps_position_after_reference_deletion():
     controller, state, _view, _timer, _calculated, errors, _stale = _controller()
     assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
     assert controller.add_manual_beam(
@@ -476,9 +524,14 @@ def test_centered_manual_beam_rejects_an_oversized_section_and_protects_both_ref
     controller.set_section_selection("manual-1", 0, True)
     assert controller.apply_section_change(BeamSection(70, 500)) is None
     assert state.manual_beams[0].section == BeamSection(70, 50)
+    original = next(beam for beam in state.result.beams_3d if beam.layer_id == "manual-1")
     controller.set_deletion_selection("length", 1, True)
-    assert controller.confirm_deletion() is None
-    assert state.manual_beams[0].second_reference_support == ("length", 1)
+    assert controller.confirm_deletion() is not None
+    assert state.manual_beams[0].reference_support is None
+    assert state.manual_beams[0].second_reference_support is None
+    rebuilt = controller.recalculate_from_state()
+    assert rebuilt is not None
+    assert next(beam for beam in rebuilt.beams_3d if beam.layer_id == "manual-1") == original
     assert errors
 
 
