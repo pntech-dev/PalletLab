@@ -2,7 +2,8 @@
 
 PalletLab — Windows-приложение для проектирования многослойных деревянных поддонов под оборудование. Оно рассчитывает размещение брусьев, показывает результат в 3D, умеет строить поддон по STEP-модели установки и экспортирует его в CAD.
 
-Документация по переходу на React/pywebview/Three.js: [`docs/migration/`](docs/migration/).
+Документация и актуальный статус перехода на React/pywebview/Three.js:
+[`docs/migration/README.md`](docs/migration/README.md).
 
 ## Что изменилось в 0.5.0-beta
 
@@ -84,11 +85,17 @@ PalletLab — Windows-приложение для проектирования �
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+Push-Location frontend
+npm ci
+npm run build
+Pop-Location
 $env:PYTHONPATH = "src"
-python src\main.py
+python src\web_main.py
 ```
 
 Если PowerShell не разрешает активацию, запускайте `.\.venv\Scripts\python.exe` вместо `python`.
+Для сборки интерфейса также требуется Node.js. Старый Qt-интерфейс пока
+сохраняется и запускается через `python src\main.py`.
 
 ## Тесты
 
@@ -109,7 +116,8 @@ Push в `dev` запускает только тесты. После слиян�
 
 ```text
 src/
-  main.py                         # точка входа
+  web_main.py                     # точка входа нового интерфейса
+  main.py                         # временно сохранённый Qt-интерфейс
   palletlab/core/                 # расчёт, модели, сохранение, валидация
   palletlab/controllers/          # действия редактора и геометрия viewport
   palletlab/importers/            # импорт и обработка STEP-моделей
