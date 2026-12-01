@@ -7,6 +7,7 @@ type Props = Omit<
     value: number;
     min: number;
     max: number;
+    visible?: boolean;
 };
 
 /** Native range input with a token-based track and thumb. */
@@ -16,23 +17,27 @@ export function Slider({
     max,
     style,
     className = "",
+    visible = true,
     ...props
 }: Props) {
     const fraction =
         max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
     const sliderStyle = {
-        ...style,
         "--slider-progress": `${fraction * 100}%`,
+        "--slider-fraction": fraction,
     } as CSSProperties;
     return (
-        <input
-            {...props}
-            className={`ui-slider ${className}`}
-            type="range"
-            min={min}
-            max={max}
-            value={value}
-            style={sliderStyle}
-        />
+        <span className={`ui-slider-wrap${visible ? " ui-slider--visible" : ""}`} style={sliderStyle}>
+            <input
+                {...props}
+                className={`ui-slider ${className}`}
+                type="range"
+                min={min}
+                max={max}
+                value={value}
+                style={style}
+            />
+            <span className="ui-slider-indicator" aria-hidden="true" />
+        </span>
     );
 }

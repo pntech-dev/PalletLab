@@ -48,6 +48,9 @@ jobs:
       - name: Check and build web frontend
         shell: pwsh
         working-directory: frontend
+        env:
+          VITE_PROJECT_REPOSITORY_URL: ${{ secrets.VITE_PROJECT_REPOSITORY_URL }}
+          VITE_DEVELOPER_EMAIL: ${{ secrets.VITE_DEVELOPER_EMAIL }}
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

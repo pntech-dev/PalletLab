@@ -161,8 +161,17 @@ class WebApplicationApi:
         return {"ok": self._settings.clear_recovery_project()}
 
     def storage_usage(self) -> dict[str, int]:
-        from palletlab.core.storage import storage_usage
+        from palletlab.core.storage import prune_logs, storage_usage
+        prune_logs()
         return storage_usage()
+
+    def clear_storage(self, category: str) -> dict[str, object]:
+        from palletlab.core.storage import clear_storage, storage_usage
+        try:
+            clear_storage(category)
+            return {"ok": True, "usage": storage_usage()}
+        except (OSError, ValueError):
+            return {"ok": False, "usage": storage_usage()}
 
     def application_settings(self) -> dict[str, object]:
         return self._settings.application_settings()
@@ -173,8 +182,9 @@ class WebApplicationApi:
     def save_program_settings(self, settings: object, solidworks: object) -> dict[str, object]:
         if not self._settings.save_program_settings(settings, solidworks):
             return {"ok": False, "error": "Не удалось сохранить настройки программы."}
-        from palletlab.core.storage import prune_cache
+        from palletlab.core.storage import prune_cache, prune_logs
         prune_cache()
+        prune_logs()
         return {"ok": True}
 
     def default_project(self) -> dict[str, Any]:
@@ -442,7 +452,7 @@ class _WebSettings:
     _DEFAULTS: dict[str, object] = {
         "rounding": "50", "autosaveEnabled": True, "autosaveMinutes": 1,
         "showDimensions": True, "showGrid": True, "camera": "isometric",
-        "modelTransparency": 80, "checkUpdates": True, "cacheLimitMb": 5000,
+        "modelTransparency": 80, "checkUpdates": True, "cacheLimitMb": 5000, "logLimitMb": 300,
     }
 
     @staticmethod
@@ -464,7 +474,9 @@ class _WebSettings:
                 and type(value.get("autosaveMinutes")) is int and 1 <= value["autosaveMinutes"] <= 1440
                 and type(transparency) is int and 0 <= transparency <= 100
                 and type(value.get("cacheLimitMb", 5000)) is int
-                and 100 <= value.get("cacheLimitMb", 5000) <= 50000)
+                and 100 <= value.get("cacheLimitMb", 5000) <= 50000
+                and type(value.get("logLimitMb", 300)) is int
+                and 1 <= value.get("logLimitMb", 300) <= 50000)
 
     def application_settings(self) -> dict[str, object]:
         with self._lock:

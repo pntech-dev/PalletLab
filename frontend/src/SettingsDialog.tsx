@@ -32,7 +32,7 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
     {
         id: "general",
         title: "Общие",
-        description: "Параметры по умолчанию для новых проектов.",
+        description: "Параметры по умолчанию для новых проектов",
     },
     {
         id: "view",
@@ -44,8 +44,8 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
         title: "CAD и чертежи",
         description: "Шаблоны файлов для экспорта поддона и его деталей",
     },
-    { id: "hotkeys", title: "Горячие клавиши", description: "Настройте сочетания для быстрых действий." },
-    { id: "storage", title: "Память и кеш", description: "Использование дискового пространства и размер кеша моделей." },
+    { id: "hotkeys", title: "Горячие клавиши", description: "Настройте сочетания для быстрых действий" },
+    { id: "storage", title: "Память и кеш", description: "Использование дискового пространства и размер кеша моделей" },
     {
         id: "about",
         title: "О программе",
@@ -438,6 +438,9 @@ export function SettingsDialog({
         if (!Number.isInteger(draft.cacheLimitMb) || draft.cacheLimitMb < 100 || draft.cacheLimitMb > 50000) {
             setActive("storage"); setError("Лимит кеша должен быть от 100 до 50 000 МБ."); return;
         }
+        if (!Number.isInteger(draft.logLimitMb) || draft.logLimitMb < 1 || draft.logLimitMb > 50000) {
+            setActive("storage"); setError("Лимит лог-файлов должен быть от 1 до 50 000 МБ."); return;
+        }
         const cadChanged = JSON.stringify(cadDraft) !== initialCad.current;
         if (
             cadChanged &&
@@ -479,8 +482,35 @@ export function SettingsDialog({
         }
     };
     const [active, setActive] = useState<Section>(initialSection);
-    const [storage, setStorage] = useState<{ application: number; cache: number; logs: number; other: number } | null>(null);
+    const [storage, setStorage] = useState<{ cache: number; logs: number; other: number } | null>(null);
     const [storageError, setStorageError] = useState(false);
+    const [cacheLimitInput, setCacheLimitInput] = useState(String(settings.cacheLimitMb));
+    const [logLimitInput, setLogLimitInput] = useState(String(settings.logLimitMb));
+    const [storageBusy, setStorageBusy] = useState(false);
+    const [storageActionError, setStorageActionError] = useState("");
+    const [limitError, setLimitError] = useState<{ category: "cache" | "logs"; message: string } | null>(null);
+    const applyStorageLimit = (category: "cache" | "logs", input: string) => {
+        if (!storage) { setLimitError({ category, message: "Не удалось определить занятый объём" }); return; }
+        const limit = Number(input);
+        if (limit * 1_000_000 < storage[category]) {
+            setLimitError({ category, message: `Лимит не может быть меньше занятого объёма (${formatStorage(storage[category])})` });
+            return;
+        }
+        setLimitError(null);
+        setDraft(previous => ({ ...previous, [category === "cache" ? "cacheLimitMb" : "logLimitMb"]: limit }));
+    };
+    const clearStorage = async (category: "cache" | "logs") => {
+        const api = window.pywebview?.api;
+        if (!api?.clear_storage) { setStorageActionError("Очистка недоступна"); return; }
+        setStorageBusy(true);
+        setStorageActionError("");
+        try {
+            const result = await api.clear_storage(category);
+            setStorage(result.usage);
+            if (!result.ok) setStorageActionError("Не удалось удалить некоторые файлы");
+        } catch { setStorageActionError("Не удалось выполнить очистку"); }
+        finally { setStorageBusy(false); }
+    };
     useEffect(() => {
         if (active !== "storage") return;
         let cancelled = false;
@@ -643,20 +673,35 @@ export function SettingsDialog({
 
                             {active === "storage" && (
                                 <div className="settings-standard-groups storage-settings">
-                                    <section className="settings-group storage-group">
+                                    <section className="settings-group storage-group storage-summary">
                                         <div className="storage-heading"><h4>Занято приложением</h4><strong>{storage ? formatStorage(Object.values(storage).reduce((a, b) => a + b, 0)) : "—"}</strong></div>
                                         {storageError ? <p role="alert">Не удалось получить сведения о памяти.</p> : !storage ? <p>Подсчитываем занятое место…</p> : <>
-                                            <div className="storage-bar" aria-hidden="true">{(["cache", "logs", "other", "application"] as const).map(key => <span key={key} className={`storage-bar-${key}`} style={{ flexGrow: storage[key] }} />)}</div>
-                                            <div className="storage-legend">{([ ["cache", "Кеш"], ["logs", "Журналы"], ["other", "Данные"], ["application", "Приложение"] ] as const).map(([key, label]) => <div key={key}><span className={`storage-dot storage-bar-${key}`} /><span>{label}<strong>{formatStorage(storage[key])}</strong></span></div>)}</div>
+                                            <div className="storage-bar storage-summary-bar" aria-hidden="true">{([ ["cache", storage.cache], ["logs", storage.logs], ["other", storage.other] ] as const).map(([key, value], index, items) => <span key={key} className={`storage-bar-${key}`} style={{ flexGrow: value / (storage.cache + storage.logs + storage.other || 1), marginRight: value > 0 && items.slice(index + 1).some(([, next]) => next > 0) ? 2 : 0 }} />)}</div>
+                                            <div className="storage-legend">{([ ["cache", "Кеш", storage.cache], ["logs", "Лог-файлы", storage.logs], ["other", "Остальные файлы", storage.other] ] as const).map(([key, label, value]) => <div key={key}><span className={`storage-dot storage-bar-${key}`} /><span>{label}<strong>{formatStorage(value)}</strong></span></div>)}</div>
                                         </>}
-                                        <p className="storage-note">Учитываются файлы приложения и его локальные данные. В режиме разработки размер приложения не рассчитывается.</p>
                                     </section>
                                     <section className="settings-group storage-group">
-                                        <h4>Лимит кеша</h4>
-                                        <p>Кеш ускоряет повторное открытие STEP-моделей. При превышении лимита старые файлы удаляются автоматически.</p>
-                                        <label className="storage-limit">Максимальный размер кеша, МБ<input type="number" min="100" max="50000" step="100" value={draft.cacheLimitMb} onChange={event => setDraft({ ...draft, cacheLimitMb: Number(event.target.value) })} /></label>
-                                        <p className="storage-note">От 100 до 50 000 МБ. Лимит применяется после сохранения настроек.</p>
+                                        <h4>Кеш</h4>
+                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.cache) : "—"} / {draft.cacheLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => void clearStorage("cache")}>Очистить кеш</Button></div>
+                                        <div className="storage-bar storage-quota" aria-hidden="true">{storage && <span className={`storage-bar-cache${storage.cache > 0 && storage.cache < draft.cacheLimitMb * 1_000_000 ? " has-divider" : ""}`} style={{ width: `${Math.min(storage.cache / (draft.cacheLimitMb * 1_000_000), 1) * 100}%` }} />}</div>
+                                        <div className="storage-input-row"><label className="storage-limit">Размер кеша, МБ<input type="number" min="100" max="50000" step="100" value={cacheLimitInput} onChange={event => { setCacheLimitInput(event.target.value); setLimitError(null); }} /></label><Button disabled={!Number.isInteger(Number(cacheLimitInput)) || Number(cacheLimitInput) < 100 || Number(cacheLimitInput) > 50000 || Number(cacheLimitInput) === draft.cacheLimitMb} onClick={() => applyStorageLimit("cache", cacheLimitInput)}>Применить</Button></div>
+                                        {limitError?.category === "cache" && <p className="error" role="alert">{limitError.message}</p>}
+                                        <p className="storage-tip"><Info size={16} aria-hidden="true" />При достижении лимита старый кеш будет автоматически удаляться, лимит от 100 до 50 000 МБ</p>
                                     </section>
+                                    <section className="settings-group storage-group">
+                                        <h4>Лог-файлы</h4>
+                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.logs) : "—"} / {draft.logLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => void clearStorage("logs")}>Очистить лог-файлы</Button></div>
+                                        <div className="storage-bar storage-quota" aria-hidden="true">{storage && <span className={`storage-bar-cache${storage.logs > 0 && storage.logs < draft.logLimitMb * 1_000_000 ? " has-divider" : ""}`} style={{ width: `${Math.min(storage.logs / (draft.logLimitMb * 1_000_000), 1) * 100}%` }} />}</div>
+                                        <div className="storage-input-row"><label className="storage-limit">Размер лог-файлов, МБ<input type="number" min="1" max="50000" step="1" value={logLimitInput} onChange={event => { setLogLimitInput(event.target.value); setLimitError(null); }} /></label><Button disabled={!Number.isInteger(Number(logLimitInput)) || Number(logLimitInput) < 1 || Number(logLimitInput) > 50000 || Number(logLimitInput) === draft.logLimitMb} onClick={() => applyStorageLimit("logs", logLimitInput)}>Применить</Button></div>
+                                        {limitError?.category === "logs" && <p className="error" role="alert">{limitError.message}</p>}
+                                        <p className="storage-tip"><Info size={16} aria-hidden="true" />При превышении лимита старые лог-файлы удаляются, лимит от 1 до 50 000 МБ</p>
+                                    </section>
+                                    <section className="settings-group storage-group">
+                                        <h4>Остальные файлы</h4>
+                                        <div className="storage-other"><p>Настройки и другие служебные файлы</p><strong>{storage ? formatStorage(storage.other) : "—"}</strong></div>
+
+                                    </section>
+                                    {storageActionError && <p className="error" role="alert">{storageActionError}</p>}
                                 </div>
                             )}
                             {active === "hotkeys" && (
@@ -1545,7 +1590,7 @@ export function SettingsDialog({
                             ariaLabel="Прокрутка раздела настроек"
                         />
                     </div>
-                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)." : active === "storage" ? "Изменения вступят в силу после сохранения настроек." : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам."}</p>
+                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)" : active === "storage" ? "Очистка кеша и лог-файлов не удаляет ваши проекты" : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам"}</p>
                     </div>
                 </div>
                 <footer className="modal-actions settings-footer">

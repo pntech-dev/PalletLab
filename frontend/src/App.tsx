@@ -1,3 +1,4 @@
+import { formatSupportDistances } from "./distanceFormatting";
 import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
 import {
     lazy,
@@ -401,7 +402,8 @@ declare global {
                 ) => Promise<CommandResponse>;
                 default_project: () => Promise<object>;
                 application_settings: () => Promise<AppSettings>;
-                storage_usage: () => Promise<{ application: number; cache: number; logs: number; other: number }>;
+                storage_usage: () => Promise<{ cache: number; logs: number; other: number }>;
+                clear_storage: (category: "cache" | "logs") => Promise<{ ok: boolean; usage: { cache: number; logs: number; other: number } }>;
                 recovery_project: () => Promise<Project | null>;
                 save_recovery_project: (
                     project: Project,
@@ -1419,7 +1421,7 @@ export function App() {
             Object.fromEntries(
                 nextProject.pallet.layers.map((layer) => [
                     layer.id,
-                    layer.direction.support_distances.join(" "),
+                    formatSupportDistances(layer.direction.support_distances),
                 ]),
             ),
         );
@@ -2886,7 +2888,7 @@ export function App() {
             layer.id, layer.direction, patch.support_distances, project.pallet.layer_sections, project.pallet.manual_beams,
         );
         if (grid?.blocked) {
-            setDistanceText((current) => ({ ...current, [layer.id]: layer.direction.support_distances.join(" ") }));
+            setDistanceText((current) => ({ ...current, [layer.id]: formatSupportDistances(layer.direction.support_distances) }));
             showViewportToolError("Нельзя изменить количество опор: от слоя зависит ручной брус. Сначала измените или удалите его.");
             return;
         }
@@ -2910,7 +2912,7 @@ export function App() {
         ) {
             setDistanceText((current) => ({
                 ...current,
-                [layer.id]: layer.direction.support_distances.join(" "),
+                [layer.id]: formatSupportDistances(layer.direction.support_distances),
             }));
             showViewportToolError(
                 "Изменение затрагивает заблокированный слой. Сначала разблокируйте его.",
@@ -5003,9 +5005,7 @@ export function App() {
                                                                                                       layer
                                                                                                           .id
                                                                                                   ] ??
-                                                                                                  layer.direction.support_distances.join(
-                                                                                                      " ",
-                                                                                                  ))
+                                                                                                  formatSupportDistances(layer.direction.support_distances))
                                                                                                 : layer
                                                                                                       .direction[
                                                                                                       field
@@ -5022,7 +5022,7 @@ export function App() {
                                                                                                     formEditStart.current = null;
                                                                                                     if (previous) updateHistory(previous, next);
                                                                                                 } else {
-                                                                                                    setDistanceText(current => ({ ...current, [layer.id]: layer.direction.support_distances.join(" ") }));
+                                                                                                    setDistanceText(current => ({ ...current, [layer.id]: formatSupportDistances(layer.direction.support_distances) }));
                                                                                                     finishFormEdit();
                                                                                                 }
                                                                                             } else finishFormEdit();

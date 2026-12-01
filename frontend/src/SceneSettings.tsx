@@ -102,6 +102,7 @@ export default function SceneSettings({
                         <label className="scene-settings-range">
                             <span>Прозрачность</span>
                             <Slider
+                                visible={open}
                                 min={0}
                                 max={100}
                                 step={1}

@@ -14,6 +14,7 @@ export type AppSettings = {
     checkUpdates: boolean;
     exportDirectory: string;
     cacheLimitMb: number;
+    logLimitMb: number;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     checkUpdates: true,
     exportDirectory: "",
     cacheLimitMb: 5000,
+    logLimitMb: 300,
 };
 
 export function projectWithDefaults(
