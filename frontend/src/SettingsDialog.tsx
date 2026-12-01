@@ -21,6 +21,7 @@ import { MessageBox } from "./design/MessageBox";
 import { Scrollbar } from "./design/Scrollbar";
 import { Slider } from "./design/Slider";
 import { ModelTransparencyPreview } from "./design/ModelTransparencyPreview";
+import { StorageClearDialog } from "./design/StorageClearDialog";
 import { Tooltip } from "./design/Tooltip";
 import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, shortcutFromEvent, type CommandId } from "./shortcuts";
 import type { AppSettings } from "./appSettings";
@@ -495,6 +496,7 @@ export function SettingsDialog({
     const [cacheLimitInput, setCacheLimitInput] = useState(String(settings.cacheLimitMb));
     const [logLimitInput, setLogLimitInput] = useState(String(settings.logLimitMb));
     const [storageBusy, setStorageBusy] = useState(false);
+    const [storageClearCategory, setStorageClearCategory] = useState<"cache" | "logs" | null>(null);
     const [storageActionError, setStorageActionError] = useState("");
     const [limitError, setLimitError] = useState<{ category: "cache" | "logs"; message: string } | null>(null);
     const applyStorageLimit = (category: "cache" | "logs", input: string) => {
@@ -509,14 +511,15 @@ export function SettingsDialog({
     };
     const clearStorage = async (category: "cache" | "logs") => {
         const api = window.pywebview?.api;
-        if (!api?.clear_storage) { setStorageActionError("Очистка недоступна"); return; }
+        if (!api?.clear_storage) { setStorageActionError("Очистка недоступна"); return false; }
         setStorageBusy(true);
         setStorageActionError("");
         try {
             const result = await api.clear_storage(category);
             setStorage(result.usage);
             if (!result.ok) setStorageActionError("Не удалось удалить некоторые файлы");
-        } catch { setStorageActionError("Не удалось выполнить очистку"); }
+            return result.ok;
+        } catch { setStorageActionError("Не удалось выполнить очистку"); return false; }
         finally { setStorageBusy(false); }
     };
     useEffect(() => {
@@ -629,7 +632,7 @@ export function SettingsDialog({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="settings-title"
-                inert={contactOpenError || resetHotkeysOpen}
+                inert={contactOpenError || resetHotkeysOpen || storageClearCategory !== null}
             >
                 <header className="settings-header">
                     <h2 id="settings-title">Настройки Pallet Lab</h2>
@@ -690,7 +693,7 @@ export function SettingsDialog({
                                     </section>
                                     <section className="settings-group storage-group">
                                         <h4>Кеш</h4>
-                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.cache) : "—"} / {draft.cacheLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => void clearStorage("cache")}>Очистить кеш</Button></div>
+                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.cache) : "—"} / {draft.cacheLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => setStorageClearCategory("cache")}>Очистить кеш</Button></div>
                                         <div className="storage-bar storage-quota" aria-hidden="true">{storage && <span className={`storage-bar-cache${storage.cache > 0 && storage.cache < draft.cacheLimitMb * 1_000_000 ? " has-divider" : ""}`} style={{ width: `${Math.min(storage.cache / (draft.cacheLimitMb * 1_000_000), 1) * 100}%` }} />}</div>
                                         <div className="storage-input-row"><label className="storage-limit">Размер кеша, МБ<input type="number" min="100" max="50000" step="100" value={cacheLimitInput} onChange={event => { setCacheLimitInput(event.target.value); setLimitError(null); }} /></label><Button disabled={!Number.isInteger(Number(cacheLimitInput)) || Number(cacheLimitInput) < 100 || Number(cacheLimitInput) > 50000 || Number(cacheLimitInput) === draft.cacheLimitMb} onClick={() => applyStorageLimit("cache", cacheLimitInput)}>Применить</Button></div>
                                         {limitError?.category === "cache" && <p className="error" role="alert">{limitError.message}</p>}
@@ -698,7 +701,7 @@ export function SettingsDialog({
                                     </section>
                                     <section className="settings-group storage-group">
                                         <h4>Лог-файлы</h4>
-                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.logs) : "—"} / {draft.logLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => void clearStorage("logs")}>Очистить лог-файлы</Button></div>
+                                        <div className="storage-usage-row"><strong>{storage ? formatStorage(storage.logs) : "—"} / {draft.logLimitMb.toLocaleString("ru-RU")} МБ</strong><Button variant="secondary" disabled={storageBusy || !storage} onClick={() => setStorageClearCategory("logs")}>Очистить лог-файлы</Button></div>
                                         <div className="storage-bar storage-quota" aria-hidden="true">{storage && <span className={`storage-bar-cache${storage.logs > 0 && storage.logs < draft.logLimitMb * 1_000_000 ? " has-divider" : ""}`} style={{ width: `${Math.min(storage.logs / (draft.logLimitMb * 1_000_000), 1) * 100}%` }} />}</div>
                                         <div className="storage-input-row"><label className="storage-limit">Размер лог-файлов, МБ<input type="number" min="1" max="50000" step="1" value={logLimitInput} onChange={event => { setLogLimitInput(event.target.value); setLimitError(null); }} /></label><Button disabled={!Number.isInteger(Number(logLimitInput)) || Number(logLimitInput) < 1 || Number(logLimitInput) > 50000 || Number(logLimitInput) === draft.logLimitMb} onClick={() => applyStorageLimit("logs", logLimitInput)}>Применить</Button></div>
                                         {limitError?.category === "logs" && <p className="error" role="alert">{limitError.message}</p>}
@@ -1631,6 +1634,7 @@ export function SettingsDialog({
                 </footer>
             </section>
             {resetHotkeysOpen && <HotkeyResetDialog onClose={() => setResetHotkeysOpen(false)} onConfirm={() => { setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } }); setRecording(null); setHotkeyError(""); setResetHotkeysOpen(false); }} />}
+            {storageClearCategory && <StorageClearDialog category={storageClearCategory} onClose={() => setStorageClearCategory(null)} onConfirm={() => clearStorage(storageClearCategory)} />}
             {contactOpenError ? (
                 <div
                     className="modal-backdrop contact-error-backdrop"

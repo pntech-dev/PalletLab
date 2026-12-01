@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { MoveLeft, MoveRight, X } from "lucide-react";
 import { Button } from "./design/Button";
 import "./onboarding.css";
 
@@ -16,9 +16,9 @@ const steps = [
 ] as const;
 
 const importSteps = [
-    { target: '[data-guide="viewport"]', title: "Выберите опору", text: "Нажмите на плоскую нижнюю грань опоры оборудования. Грань под курсором подсвечивается; по ней программа определит положение поддона." },
-    { target: '[data-guide="viewport"]', title: "Проверьте поддон", text: "Поддон построен по найденным опорам в плоскости выбранной грани. Проверьте расположение опор и конструкцию в 3D." },
-    { target: '[data-guide="layers-toolbar"]', title: "Настройте конструкцию", text: "Измените сечение брусьев, отступы и округление в редакторе. Поддон перестроится с учётом найденных опор." },
+    { target: '[data-guide="viewport"]', title: "Ваш поддон в 3D", text: "Нажмите на плоскую нижнюю грань опоры оборудования. Грань под курсором подсвечивается; по ней программа определит положение поддона." },
+    { target: '[data-guide="viewport"]', title: "Слои поддона", text: "Поддон построен по найденным опорам в плоскости выбранной грани. Проверьте расположение опор и конструкцию в 3D." },
+    { target: '[data-guide="layers-toolbar"]', title: "Параметры слоя", text: "Измените сечение брусьев, отступы и округление в редакторе. Поддон перестроится с учётом найденных опор." },
 ] as const;
 
 type Rect = { left: number; top: number; width: number; height: number };
@@ -123,7 +123,7 @@ export function OnboardingGuide({ onClose, onComplete, variant = "general", init
         setCompleting(false);
     }
 
-    const cardWidth = Math.min(360, window.innerWidth - 32);
+    const cardWidth = Math.min(variant === "import" ? 415 : 383, window.innerWidth - 32);
     const gap = 18;
     let left = (window.innerWidth - cardWidth) / 2;
     let top = (window.innerHeight - cardHeight) / 2;
@@ -142,17 +142,20 @@ export function OnboardingGuide({ onClose, onComplete, variant = "general", init
             {rect && rect.width > 0 && rect.height > 0 ? <div className="guide-spotlight" style={rect} /> : <div className="guide-backdrop" />}
             <section ref={cardRef} className="guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title" aria-describedby="guide-description" style={{ left, top, width: cardWidth }}>
                 <div className="guide-header">
-                    <span className="guide-counter">{variant === "import" ? "Построение по модели" : "Знакомство с PalletLab"} <span>{index + 1} / {currentSteps.length}</span></span>
-                    <Button variant="ghost" className="guide-close" onClick={() => void finishGuide()} disabled={completing} aria-label="Пропустить гайд"><X size={18} /></Button>
+                    <span className="guide-label">{variant === "import" ? "Построение по модели" : "Знакомство с Pallet Lab"}</span>
+                    <Button variant="ghost" className="guide-close" onClick={() => void finishGuide()} disabled={completing} aria-label="Пропустить гайд"><X size={16} aria-hidden="true" /></Button>
                 </div>
-                <div className="guide-progress" aria-hidden="true"><span style={{ transform: `scaleX(${(index + 1) / currentSteps.length})` }} /></div>
                 <div className="guide-copy"><h2 id="guide-title">{step.title}</h2><p id="guide-description">{step.text}</p></div>
+                <div className="guide-progress" role="progressbar" aria-label="Прогресс обучения" aria-valuemin={1} aria-valuemax={currentSteps.length} aria-valuenow={index + 1}>
+                    <div className="guide-progress-track"><span style={{ width: `${((index + 1) / currentSteps.length) * 100}%` }} /></div>
+                    <span className="guide-counter">{index + 1} / {currentSteps.length}</span>
+                </div>
                 {completionError && <p className="guide-error" role="alert">Не удалось сохранить статус обучения. Попробуйте ещё раз.</p>}
                 <div className="guide-footer">
                     <Button variant="ghost" onClick={() => void finishGuide()} disabled={completing}>Пропустить</Button>
                     <div className="guide-navigation">
-                        {index > initialIndex && <Button variant="secondary" disabled={completing} onClick={() => { setCompletionError(false); setIndex(value => value - 1); }}><ArrowLeft size={16} /> Назад</Button>}
-                        <Button className="guide-next" variant="primary" disabled={completing} onClick={() => index === currentSteps.length - 1 ? void finishGuide() : variant === "import" && index === 0 && onSelectSupport ? onSelectSupport() : setIndex(value => value + 1)}>{completing ? "Сохранение…" : index === currentSteps.length - 1 ? "Завершить" : variant === "import" && index === 0 ? "Выбрать грань" : "Далее"}{index < currentSteps.length - 1 && <ArrowRight size={16} />}</Button>
+                        <Button variant="secondary" disabled={completing || index === 0} onClick={() => { setCompletionError(false); setIndex(value => value - 1); }}><MoveLeft size={16} aria-hidden="true" /> Назад</Button>
+                        <Button className="guide-next" variant="primary" disabled={completing} onClick={() => index === currentSteps.length - 1 ? void finishGuide() : variant === "import" && index === 0 && initialIndex === 0 && onSelectSupport ? onSelectSupport() : setIndex(value => value + 1)}>{completing ? "Сохранение…" : index === currentSteps.length - 1 ? "Завершить" : variant === "import" && index === 0 && initialIndex === 0 ? "Выбрать грань" : "Далее"}{index < currentSteps.length - 1 && <MoveRight size={16} aria-hidden="true" />}</Button>
                     </div>
                 </div>
             </section>
