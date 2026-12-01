@@ -8,6 +8,7 @@ import re
 import webbrowser
 import sys
 import tempfile
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mimetypes
 from pathlib import Path
@@ -176,6 +177,9 @@ class WebApplicationApi:
     def application_settings(self) -> dict[str, object]:
         return self._settings.application_settings()
 
+    def set_startup_window_preference(self, enabled: object) -> dict[str, bool]:
+        return {"ok": self._settings.set_startup_window_preference(enabled)}
+
     def onboarding_completed(self) -> bool:
         return self._settings.onboarding_completed()
 
@@ -221,6 +225,7 @@ class WebApplicationApi:
         response = ApplicationService().save(project, path, history)
         if response.get("ok"):
             self._project_path = path
+            self._settings.remember_recent_project(path)
         return response
 
     def open_project(self) -> dict[str, Any]:
@@ -230,7 +235,23 @@ class WebApplicationApi:
         response = ApplicationService().load(path)
         if response.get("ok"):
             self._project_path = path
+            self._settings.remember_recent_project(path)
         return response
+
+    def recent_projects(self) -> list[dict[str, object]]:
+        return self._settings.recent_projects()
+
+    def open_recent_project(self, path: object) -> dict[str, Any]:
+        if not isinstance(path, str) or not any(item["path"] == path for item in self._settings.recent_projects()):
+            return {"ok": False, "error": "Проект отсутствует в списке недавних."}
+        response = ApplicationService().load(path)
+        if response.get("ok"):
+            self._project_path = path
+            self._settings.remember_recent_project(path)
+        return response
+
+    def remove_recent_project(self, path: object) -> dict[str, bool]:
+        return {"ok": isinstance(path, str) and self._settings.remove_recent_project(path)}
 
     def choose_export_directory(self) -> dict[str, Any]:
         directory = self._choose_directory("Выберите папку для сохранения CAD-экспорта")
@@ -471,7 +492,7 @@ class _WebSettings:
     _DEFAULTS: dict[str, object] = {
         "rounding": "50", "autosaveEnabled": True, "autosaveMinutes": 1,
         "showDimensions": True, "showGrid": True, "camera": "isometric",
-        "modelTransparency": 80, "checkUpdates": True, "cacheLimitMb": 5000, "logLimitMb": 300,
+        "modelTransparency": 80, "checkUpdates": True, "showStartupWindow": True, "cacheLimitMb": 5000, "logLimitMb": 300,
     }
 
     @staticmethod
@@ -500,6 +521,7 @@ class _WebSettings:
                 and value.get("camera") in ("isometric", "top", "front", "side")
                 and isinstance(value.get("exportDirectory", ""), str)
                 and all(type(value.get(key)) is bool for key in ("autosaveEnabled", "showDimensions", "showGrid", "checkUpdates"))
+                and type(value.get("showStartupWindow", True)) is bool
                 and type(value.get("autosaveMinutes")) is int and 1 <= value["autosaveMinutes"] <= 1440
                 and type(transparency) is int and 0 <= transparency <= 100
                 and type(value.get("cacheLimitMb", 5000)) is int
@@ -524,6 +546,81 @@ class _WebSettings:
 
     def save_application_settings(self, value: object) -> bool:
         return self.save_program_settings(value, None)
+
+    def set_startup_window_preference(self, enabled: object) -> bool:
+        if type(enabled) is not bool:
+            return False
+        with self._lock:
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    payload = json.loads(self._path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                application = payload.get("application")
+                if not self._valid_settings(application):
+                    application = {**self._DEFAULTS, "exportDirectory": self._desktop_directory()}
+                application["showStartupWindow"] = enabled
+                payload["application"] = application
+                self._write(payload)
+                return True
+            except OSError:
+                return False
+
+    def recent_projects(self) -> list[dict[str, object]]:
+        with self._lock:
+            try:
+                payload = json.loads(self._path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return []
+        entries = payload.get("recentProjects", []) if isinstance(payload, dict) else []
+        if not isinstance(entries, list):
+            return []
+        result = []
+        for item in entries[:20]:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+                continue
+            path = Path(item["path"])
+            try:
+                available = path.is_file()
+            except (OSError, ValueError):
+                available = False
+            opened = item.get("lastOpened")
+            result.append({"path": str(path), "name": path.name, "lastOpened": opened if isinstance(opened, str) else "", "available": available})
+        return result
+
+    def remember_recent_project(self, path: str) -> bool:
+        return self._update_recent_projects(path, remove=False)
+
+    def remove_recent_project(self, path: str) -> bool:
+        return self._update_recent_projects(path, remove=True)
+
+    def _update_recent_projects(self, path: str, *, remove: bool) -> bool:
+        if not isinstance(path, str) or not path or len(path) > 32767:
+            return False
+        with self._lock:
+            try:
+                try:
+                    payload = json.loads(self._path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                entries = payload.get("recentProjects", [])
+                if not isinstance(entries, list):
+                    entries = []
+                key = os.path.normcase(os.path.abspath(path))
+                entries = [item for item in entries if isinstance(item, dict) and isinstance(item.get("path"), str) and os.path.normcase(os.path.abspath(item["path"])) != key]
+                if not remove:
+                    entries.insert(0, {"path": path, "lastOpened": datetime.now(timezone.utc).isoformat()})
+                payload["recentProjects"] = entries[:20]
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._write(payload)
+                return True
+            except (OSError, ValueError):
+                return False
 
     def onboarding_completed(self) -> bool:
         return self._guide_completed("onboardingCompleted")

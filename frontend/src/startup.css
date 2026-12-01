@@ -1,0 +1,43 @@
+.startup-backdrop { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 24px; background: var(--surface-overlay); }
+.startup-dialog { display: grid; grid-template-columns: minmax(270px, 36%) minmax(0, 1fr); width: min(840px, 100%); height: min(520px, calc(100vh - 48px)); overflow: hidden; border-radius: var(--radius-panel); background: var(--surface-panel); box-shadow: var(--shadow-card); }
+.startup-dialog:focus { outline: none; }
+.startup-intro { display: flex; flex-direction: column; gap: var(--space-6); min-height: 0; padding: 40px 24px 24px; }
+.startup-intro h1 { margin: 0; color: var(--color-neutral-700); font-size: 24px; font-weight: 600; line-height: 1.25; }
+.startup-intro p { margin: 16px 0 0; color: var(--color-neutral-600); font-size: 14px; line-height: var(--line-height-ui); }
+.startup-intro .startup-recovery { display: flex; gap: var(--space-2); margin: 0; padding: var(--space-3); border-radius: var(--radius-control); color: var(--color-blue-800); background: var(--color-blue-50); font-size: 12px; }
+.startup-recovery svg { flex: none; }
+.startup-actions { display: grid; gap: var(--space-2); margin-top: auto; }
+.startup-actions button { width: 100%; }
+.startup-preference { display: flex; align-items: center; gap: var(--space-2); margin-top: auto; color: var(--color-neutral-600); font-size: 12px; line-height: var(--line-height-ui); }
+.startup-recent { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; padding: var(--space-4); background: var(--color-neutral-50); }
+.startup-recent-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.startup-recent-header h2 { margin: 0; color: var(--color-neutral-700); font-size: 16px; font-weight: 600; line-height: var(--line-height-ui); }
+.startup-recent-header p { margin: 4px 0 0; color: var(--color-neutral-500); font-size: 14px; line-height: var(--line-height-ui); }
+.startup-recent-header button.ui-button { flex: none; width: 36px; height: 36px; padding: var(--space-2); }
+.startup-recent-area { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--space-2); border: 1px solid var(--color-neutral-200); border-radius: var(--radius-panel); }
+.startup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.startup-project { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 90px; overflow: hidden; border: 1px solid var(--color-neutral-200); border-radius: var(--radius-control); background: var(--color-white); transition: transform 200ms cubic-bezier(.23, 1, .32, 1), border-color 160ms ease-out, background-color 160ms ease-out; }
+.startup-project:has(button:not(:disabled)):hover { border-color: var(--color-neutral-300); background: var(--color-neutral-50); }
+.startup-project:has(button:not(:disabled)):active { border-color: var(--color-blue-400); background: var(--color-blue-50); }
+.startup-project button.startup-project-open { display: flex; flex: 1; flex-direction: column; align-items: stretch; justify-content: space-between; gap: var(--space-3); min-width: 0; padding: var(--space-2); border: 0; border-radius: 0; background: transparent; color: var(--color-neutral-700); text-align: left; }
+.startup-project button.startup-project-open:hover:not(:disabled) { background: var(--color-blue-50); }
+.startup-project button.startup-project-open:active:not(:disabled) { background: var(--color-blue-100); }
+.startup-project button.startup-project-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.startup-project-main { display: grid; gap: 4px; min-width: 0; }
+.startup-project-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.startup-project strong, .startup-project-missing strong { overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.startup-project-open span { color: var(--color-neutral-500); font-size: 11px; }
+.startup-project.is-missing { padding: var(--space-2); gap: var(--space-1); border-color: var(--color-red-500); background: var(--color-red-50); }
+.startup-project.is-missing:has(button:not(:disabled)):hover { border-color: var(--color-red-600); background: var(--color-red-50); }
+.startup-project.is-missing:has(button:not(:disabled)):active { border-color: var(--color-red-700); background: var(--color-red-50); }
+.startup-project-missing { display: grid; gap: 4px; min-width: 0; color: var(--color-neutral-600); }
+.startup-project-missing span { color: var(--color-red-700); font-size: 12px; }
+.startup-project.is-missing > button { justify-content: flex-start; min-height: 30px; padding: 4px 0; font-size: 12px; }
+.startup-empty { display: grid; align-content: center; justify-items: center; gap: var(--space-2); height: 100%; padding: 24px; color: var(--color-neutral-400); text-align: center; }
+.startup-empty p { max-width: 240px; margin: 0; font-size: 13px; line-height: var(--line-height-ui); }
+.startup-recent-footer { display: flex; align-items: center; gap: var(--space-2); color: var(--color-neutral-400); font-size: 12px; line-height: var(--line-height-ui); }
+.startup-recent-footer svg { flex: none; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { .startup-project:has(button:not(:disabled)):hover { z-index: 1; transform: scale(1.02); } .startup-project:has(button:not(:disabled)):active { transform: scale(.985); } }
+@media (prefers-reduced-motion: reduce) { .startup-project { transition: none; } }
+@media (max-width: 680px) { .startup-dialog { grid-template-columns: 1fr; grid-template-rows: auto minmax(180px, 1fr); height: min(760px, calc(100vh - 48px)); overflow: auto; } .startup-intro { padding: 24px 16px 16px; gap: 16px; } .startup-intro h1 { font-size: 20px; } .startup-intro h1 br { display: none; } .startup-intro p { margin-top: 8px; } .startup-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); } .startup-actions button { padding-inline: 8px; } .startup-preference { margin-top: 0; } }
+@media (max-width: 480px) { .startup-actions { grid-template-columns: 1fr; } .startup-grid { grid-template-columns: 1fr; } }

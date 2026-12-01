@@ -507,6 +507,19 @@ progress {
     object-fit: contain;
     flex: none;
 }
+.app-header button.app-brand-button {
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    border-radius: 6px;
+}
+.app-brand-button:focus-visible {
+    outline: 2px solid var(--color-blue-600, #155dfc);
+    outline-offset: 3px;
+}
+.app-brand-button:disabled { cursor: default; }
 .app-actions {
     gap: var(--space-2);
 }

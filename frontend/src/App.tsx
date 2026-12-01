@@ -49,6 +49,7 @@ import {
 import { manualSectionForSupport } from "./manualBeamSection";
 import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
+import { StartupDialog, type RecentProject } from "./StartupDialog";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { releaseNotesFor } from "./releaseNotes";
@@ -405,12 +406,15 @@ declare global {
                 ) => Promise<CommandResponse>;
                 default_project: () => Promise<object>;
                 application_settings: () => Promise<AppSettings>;
+                set_startup_window_preference: (enabled: boolean) => Promise<{ ok: boolean }>;
                 onboarding_completed: () => Promise<boolean>;
                 complete_onboarding: () => Promise<{ ok: boolean }>;
                 import_onboarding_completed: () => Promise<boolean>;
                 complete_import_onboarding: () => Promise<{ ok: boolean }>;
                 release_notes_status: (hasContent: boolean) => Promise<{ ok: boolean; legacyUser: boolean; show: boolean }>;
                 complete_release_notes: () => Promise<{ ok: boolean }>;
+                recent_projects: () => Promise<RecentProject[]>;
+                remove_recent_project: (path: string) => Promise<{ ok: boolean }>;
                 storage_usage: () => Promise<{ cache: number; logs: number; other: number }>;
                 clear_storage: (category: "cache" | "logs") => Promise<{ ok: boolean; usage: { cache: number; logs: number; other: number } }>;
                 recovery_project: () => Promise<Project | null>;
@@ -493,6 +497,14 @@ declare global {
                     history?: ProjectHistory | null;
                     history_warning?: boolean;
                 }>;
+                open_recent_project: (path: string) => Promise<{
+                    ok: boolean;
+                    cancelled?: boolean;
+                    error?: string;
+                    project?: Project;
+                    history?: ProjectHistory | null;
+                    history_warning?: boolean;
+                }>;
                 choose_export_directory: () => Promise<
                     CommandResponse & { path?: string }
                 >;
@@ -552,6 +564,8 @@ export function App() {
     useEffect(() => installIconHoverAnimations(), []);
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
     const [guideOpen, setGuideOpen] = useState(false);
+    const [startupOpen, setStartupOpen] = useState(true);
+    const [startupOpenedFromHeader, setStartupOpenedFromHeader] = useState(false);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
     const [importGuideCompleted, setImportGuideCompleted] = useState(false);
     const [importGuidePhase, setImportGuidePhase] = useState<"off" | "armed" | "intro" | "waiting" | "result">("off");
@@ -1588,6 +1602,7 @@ export function App() {
                 setUpdate(updateState);
                 setLastUpdateCheck(updateState.lastCheckedAt ?? null);
                 setSettings({ ...loadedSettings, shortcuts: normalizeShortcuts(loadedSettings.shortcuts) });
+                setStartupOpen(loadedSettings.showStartupWindow !== false);
                 const defaultWithSettings = projectWithDefaults(
                     defaultProject as Project,
                     loadedSettings,
@@ -1818,8 +1833,9 @@ export function App() {
                 response.error ?? "Не удалось сохранить проект.",
             );
     }
-    async function openProject() {
-        const response = await window.pywebview!.api!.open_project();
+    async function openProject(path?: string, fromStartup = false): Promise<boolean> {
+        const api = window.pywebview!.api!;
+        const response = path ? await api.open_recent_project(path) : await api.open_project();
         if (response.project) {
             void restoreProjectStep(response.project);
             projectBaseline.current = JSON.stringify(response.project);
@@ -1840,9 +1856,12 @@ export function App() {
             setRecoveryNotice(null);
             setHistoryReadErrorOpen(response.history_warning === true);
             setHistoryVersion((value) => value + 1);
+            return true;
         } else if (!response.cancelled) {
             setCalculationError(response.error ?? "Не удалось открыть проект.");
+            if (fromStartup) throw new Error(response.error ?? "Не удалось открыть проект.");
         }
+        return false;
     }
 
     function openExportSetup() {
@@ -2046,16 +2065,17 @@ export function App() {
         }
     }
 
-    async function importStepModel() {
+    async function importStepModel(fromStartup = false): Promise<boolean> {
         const api = window.pywebview?.api;
-        if (!api) return;
+        if (!api) return false;
         const response = await api.import_step_model();
-        if (response.cancelled) return;
+        if (response.cancelled) return false;
         if (!response.ok) {
             setCalculationError(
                 response.error ?? "Не удалось импортировать STEP-модель.",
             );
-            return;
+            if (fromStartup) throw new Error(response.error ?? "Не удалось импортировать STEP-модель.");
+            return false;
         }
         setImportGuidePhase(importGuideCompleted ? "off" : "armed");
         stepImportStartedAt.current = performance.now();
@@ -2070,6 +2090,7 @@ export function App() {
         setStepPalletBuilt(false);
         setBuildingStepPallet(false);
         setStepImport(response);
+        return true;
     }
 
     async function cancelStepImport() {
@@ -4229,7 +4250,9 @@ export function App() {
         <TooltipProvider delay={350}>
             <main className="app-shell">
                 <header className="app-header">
-                    <img className="app-brand" src={logo} alt="Pallet Lab" />
+                    <button className="app-brand-button" type="button" aria-label="Открыть стартовое окно" disabled={!status || !project} onClick={() => { setStartupOpenedFromHeader(true); setStartupOpen(true); }}>
+                        <img className="app-brand" src={logo} alt="Pallet Lab" />
+                    </button>
                     <nav
                         className="app-actions"
                         data-guide="project-actions"
@@ -4238,7 +4261,7 @@ export function App() {
                         <Tooltip content="Открыть сохранённый проект поддона" shortcut={shortcutHint("open")}>
                             <Button
                                 variant="ghost"
-                                onClick={openProject}
+                                onClick={() => void openProject()}
                                 disabled={!status}
                             >
                                 <FolderOpen
@@ -5635,7 +5658,7 @@ export function App() {
                         ) : null}
                     </section>
                 </div>
-                {guideOpen && status && project && calculation?.ok && !updateModalVisible && !viewportExpanded && viewportTransition === "none" ? (
+                {guideOpen && !startupOpen && !whatsNewOpen && status && project && calculation?.ok && !updateModalVisible && !stepImportPhase(stepImport?.state, stepModel !== null, stepRestoreError !== null) && !viewportExpanded && viewportTransition === "none" ? (
                     <OnboardingGuide onClose={closeGuide} onComplete={async () => {
                         const api = window.pywebview?.api;
                         if (!api) return false;
@@ -5643,7 +5666,7 @@ export function App() {
                         catch { return false; }
                     }} />
                 ) : null}
-                {!guideOpen && !updateModalVisible && !viewportExpanded && viewportTransition === "none" && (importGuidePhase === "intro" || importGuidePhase === "result") ? (
+                {!startupOpen && !guideOpen && !updateModalVisible && !viewportExpanded && viewportTransition === "none" && (importGuidePhase === "intro" || importGuidePhase === "result") ? (
                     <OnboardingGuide variant="import" initialIndex={importGuidePhase === "result" ? 1 : 0} onSelectSupport={() => setImportGuidePhase("waiting")} onClose={closeImportGuide} onComplete={async () => {
                         try {
                             const result = await window.pywebview?.api?.complete_import_onboarding();
@@ -5652,7 +5675,7 @@ export function App() {
                         } catch { return false; }
                     }} />
                 ) : null}
-                {whatsNewOpen && status && !guideOpen && !settingsOpen && !updateModalVisible && importGuidePhase === "off" && releaseNotesFor(status.version).length > 0 ? (
+                {whatsNewOpen && status && !settingsOpen && !updateModalVisible && importGuidePhase === "off" && releaseNotesFor(status.version).length > 0 ? (
                     <WhatsNewDialog version={status.version} notes={releaseNotesFor(status.version)} onDismiss={async () => {
                         try {
                             const result = await window.pywebview?.api?.complete_release_notes();
@@ -5667,6 +5690,14 @@ export function App() {
                         target.classList.add("release-note-target");
                         window.setTimeout(() => target.classList.remove("release-note-target"), 3000);
                     }} />
+                ) : null}
+                {startupOpen && status && project && !updateModalVisible && !whatsNewOpen ? (
+                    <StartupDialog hasRecovery={Boolean(recoveryNotice)} openedFromHeader={startupOpenedFromHeader} hasUnsavedChanges={hasUnsavedChanges} showStartupWindow={settings.showStartupWindow} onStartupWindowChange={async (enabled) => {
+                        const result = await window.pywebview!.api!.set_startup_window_preference(enabled);
+                        if (!result.ok) return false;
+                        setSettings(current => ({ ...current, showStartupWindow: enabled }));
+                        return true;
+                    }} onContinue={() => setStartupOpen(false)} onOpen={(path) => openProject(path, true)} onImport={() => importStepModel(true)} />
                 ) : null}
                 {updateModalVisible ? (
                     <div className="modal-backdrop">

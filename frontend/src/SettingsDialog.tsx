@@ -883,6 +883,13 @@ export function SettingsDialog({
                                             </div>
                                         </label>
                                     </section>
+                                    <section className="settings-group">
+                                        <h4>Стартовое окно</h4>
+                                        <label className="settings-check">
+                                            <Checkbox checked={draft.showStartupWindow} onChange={(event) => setDraft({ ...draft, showStartupWindow: event.target.checked })} />{" "}
+                                            Показывать стартовое окно при запуске программы
+                                        </label>
+                                    </section>
                                 </div>
                             )}
                             {active === "view" && (

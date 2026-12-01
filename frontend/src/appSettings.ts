@@ -12,6 +12,7 @@ export type AppSettings = {
     camera: CameraPreset;
     modelTransparency: number;
     checkUpdates: boolean;
+    showStartupWindow: boolean;
     exportDirectory: string;
     cacheLimitMb: number;
     logLimitMb: number;
@@ -27,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     camera: "isometric",
     modelTransparency: 80,
     checkUpdates: true,
+    showStartupWindow: true,
     exportDirectory: "",
     cacheLimitMb: 5000,
     logLimitMb: 300,

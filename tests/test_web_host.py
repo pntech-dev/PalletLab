@@ -348,6 +348,42 @@ def test_save_as_uses_distinct_dialog_mode(monkeypatch) -> None:
     assert modes == ["save_as", "save"]
 
 
+def test_startup_window_preference_persists_and_preserves_settings(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    store = _WebSettings(path)
+    assert store.application_settings()["showStartupWindow"] is True
+    settings = store.application_settings()
+    settings["rounding"] = "5"
+    assert store.save_application_settings(settings)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["onboardingCompleted"] = True
+    payload["recentProjects"] = [{"path": "test", "lastOpened": ""}]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert not store.set_startup_window_preference("false")
+    assert store.set_startup_window_preference(False)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["onboardingCompleted"] is True
+    assert saved["recentProjects"] == payload["recentProjects"]
+    assert saved["application"] == {**payload["application"], "showStartupWindow": False}
+    reloaded = _WebSettings(path)
+    assert reloaded.application_settings()["showStartupWindow"] is False
+    assert reloaded.set_startup_window_preference(True)
+    assert _WebSettings(path).application_settings()["showStartupWindow"] is True
+
+
+def test_startup_window_preference_defaults_to_enabled_for_existing_settings(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    store = _WebSettings(path)
+    settings = store.application_settings()
+    assert store.save_application_settings(settings)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    del payload["application"]["showStartupWindow"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _WebSettings(path).application_settings()["showStartupWindow"] is True
+    assert store.set_startup_window_preference(False)
+    assert _WebSettings(path).application_settings()["showStartupWindow"] is False
+
+
 def test_application_settings_persist_and_do_not_replace_cad_settings(tmp_path) -> None:
     store = _WebSettings(tmp_path / "settings.json")
     assert store.save_drawing_template("kompas", "drawing.cdt")
@@ -451,6 +487,51 @@ def test_shortcuts_persist_with_application_settings(tmp_path) -> None:
     settings["shortcuts"] = {"open": "Alt+KeyO", "fit": "KeyQ"}
     assert store.save_application_settings(settings)
     assert _WebSettings(path).application_settings()["shortcuts"] == settings["shortcuts"]
+
+
+def test_recent_projects_preserve_order_and_remove_only_list_entries(tmp_path) -> None:
+    settings_path = tmp_path / "settings.json"
+    first = tmp_path / "first.palletlab.json"
+    second = tmp_path / "second.palletlab.json"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    store = _WebSettings(settings_path)
+    assert store.remember_recent_project(str(first))
+    assert store.remember_recent_project(str(second))
+    assert store.remember_recent_project(str(first))
+    entries = _WebSettings(settings_path).recent_projects()
+    assert [entry["name"] for entry in entries] == [first.name, second.name]
+    assert all(entry["available"] is True and entry["lastOpened"] for entry in entries)
+    second.unlink()
+    assert _WebSettings(settings_path).recent_projects()[1]["available"] is False
+    assert store.remove_recent_project(str(second))
+    assert [entry["path"] for entry in _WebSettings(settings_path).recent_projects()] == [str(first)]
+    assert first.read_text(encoding="utf-8") == "first"
+
+
+def test_recent_project_open_requires_recorded_path_and_keeps_current_on_error(tmp_path, monkeypatch) -> None:
+    api = WebApplicationApi()
+    api._settings = _WebSettings(tmp_path / "settings.json")
+    path = tmp_path / "missing.palletlab.json"
+    assert not api.open_recent_project(str(path))["ok"]
+    assert api._settings.remember_recent_project(str(path))
+    api._project_path = "current.palletlab.json"
+    assert not api.open_recent_project(str(path))["ok"]
+    assert api._project_path == "current.palletlab.json"
+
+
+def test_open_and_save_add_only_successful_projects_to_recents(tmp_path, monkeypatch) -> None:
+    api = WebApplicationApi()
+    api._settings = _WebSettings(tmp_path / "settings.json")
+    path = tmp_path / "project.palletlab.json"
+    monkeypatch.setattr(api, "_choose_file", lambda _mode: str(path))
+    project = api.default_project()
+    assert api.save_project(project, True)["ok"]
+    assert api.recent_projects()[0]["path"] == str(path)
+    api._project_path = None
+    assert api.open_recent_project(str(path))["ok"]
+    assert api._project_path == str(path)
+    assert len(api.recent_projects()) == 1
 
 
 def test_export_directory_defaults_to_desktop_and_migrates_existing_settings(tmp_path, monkeypatch) -> None:
