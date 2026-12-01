@@ -242,7 +242,7 @@ input:disabled {
     display: grid;
     place-items: center;
     padding: 24px;
-    background: rgb(26 34 34 / 52%);
+    background: var(--surface-overlay);
 }
 .modal {
     width: min(620px, 100%);

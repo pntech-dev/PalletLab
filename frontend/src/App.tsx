@@ -50,6 +50,8 @@ import { manualSectionForSupport } from "./manualBeamSection";
 import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
 import { OnboardingGuide } from "./OnboardingGuide";
+import { WhatsNewDialog } from "./WhatsNewDialog";
+import { releaseNotesFor } from "./releaseNotes";
 import { Button } from "./design/Button";
 import { Checkbox } from "./design/Checkbox";
 import { Combobox } from "./design/Combobox";
@@ -407,6 +409,8 @@ declare global {
                 complete_onboarding: () => Promise<{ ok: boolean }>;
                 import_onboarding_completed: () => Promise<boolean>;
                 complete_import_onboarding: () => Promise<{ ok: boolean }>;
+                release_notes_status: (hasContent: boolean) => Promise<{ ok: boolean; legacyUser: boolean; show: boolean }>;
+                complete_release_notes: () => Promise<{ ok: boolean }>;
                 storage_usage: () => Promise<{ cache: number; logs: number; other: number }>;
                 clear_storage: (category: "cache" | "logs") => Promise<{ ok: boolean; usage: { cache: number; logs: number; other: number } }>;
                 recovery_project: () => Promise<Project | null>;
@@ -548,6 +552,7 @@ export function App() {
     useEffect(() => installIconHoverAnimations(), []);
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
     const [guideOpen, setGuideOpen] = useState(false);
+    const [whatsNewOpen, setWhatsNewOpen] = useState(false);
     const [importGuideCompleted, setImportGuideCompleted] = useState(false);
     const [importGuidePhase, setImportGuidePhase] = useState<"off" | "armed" | "intro" | "waiting" | "result">("off");
     const importGuideRestoreExpanded = useRef(false);
@@ -1576,7 +1581,9 @@ export function App() {
                     api.onboarding_completed(),
                     api.import_onboarding_completed(),
                 ]);
-                setGuideOpen(!onboardingCompleted);
+                const releaseStatus = await api.release_notes_status(releaseNotesFor(nextStatus.version).length > 0);
+                setGuideOpen(!onboardingCompleted && !releaseStatus.legacyUser);
+                setWhatsNewOpen(releaseStatus.show);
                 setImportGuideCompleted(importOnboardingCompleted);
                 setUpdate(updateState);
                 setLastUpdateCheck(updateState.lastCheckedAt ?? null);
@@ -4390,6 +4397,8 @@ export function App() {
                         onSave={saveApplicationSettings}
                         onStartGuide={startGuideFromSettings}
                         canStartGuide={Boolean(project && calculation?.ok)}
+                        onShowWhatsNew={() => { closeSettings(); setWhatsNewOpen(true); }}
+                        hasWhatsNew={releaseNotesFor(status?.version).length > 0}
                     />
                 ) : null}
                 {resetOpen ? (
@@ -5641,6 +5650,22 @@ export function App() {
                             if (result?.ok) setImportGuideCompleted(true);
                             return result?.ok === true;
                         } catch { return false; }
+                    }} />
+                ) : null}
+                {whatsNewOpen && status && !guideOpen && !settingsOpen && !updateModalVisible && importGuidePhase === "off" && releaseNotesFor(status.version).length > 0 ? (
+                    <WhatsNewDialog version={status.version} notes={releaseNotesFor(status.version)} onDismiss={async () => {
+                        try {
+                            const result = await window.pywebview?.api?.complete_release_notes();
+                            if (result?.ok) setWhatsNewOpen(false);
+                            return result?.ok === true;
+                        } catch { return false; }
+                    }} onShowTarget={(selector) => {
+                        const target = document.querySelector<HTMLElement>(selector);
+                        if (!target) return;
+                        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+                        target.focus({ preventScroll: true });
+                        target.classList.add("release-note-target");
+                        window.setTimeout(() => target.classList.remove("release-note-target"), 3000);
                     }} />
                 ) : null}
                 {updateModalVisible ? (

@@ -409,6 +409,40 @@ def test_import_onboarding_completion_is_independent_and_persistent(tmp_path) ->
     assert _WebSettings(path).import_onboarding_completed()
 
 
+def test_release_notes_only_show_for_an_update_and_remain_pending(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    fresh = _WebSettings(path)
+    assert fresh.release_notes_status("0.5.0-beta", True) == {"ok": True, "legacyUser": False, "show": False}
+    assert not _WebSettings(path).release_notes_status("0.5.0-beta", True)["show"]
+    updated = _WebSettings(path)
+    assert updated.release_notes_status("0.6.0-beta", True)["show"]
+    assert _WebSettings(path).release_notes_status("0.6.0-beta", True)["show"]
+    assert updated.complete_release_notes("0.6.0-beta")
+    assert not _WebSettings(path).release_notes_status("0.6.0-beta", True)["show"]
+    assert not _WebSettings(path).release_notes_status("0.5.0-beta", True)["show"]
+    assert not _WebSettings(path).release_notes_status("0.6.0-beta", True)["show"]
+
+
+def test_release_notes_migrate_existing_install_and_skip_missing_content(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    old = _WebSettings(path)
+    assert old.save_application_settings(old.application_settings())
+    migrated = _WebSettings(path)
+    assert migrated.release_notes_status("0.5.0-beta", True) == {"ok": True, "legacyUser": True, "show": True}
+    assert _WebSettings(path).release_notes_status("0.5.0-beta", True)["show"]
+    assert not _WebSettings(path).release_notes_status("0.6.0-beta", False)["show"]
+    assert not _WebSettings(path).release_notes_status("0.6.0-beta", True)["show"]
+
+
+def test_release_notes_failed_write_does_not_report_completion(tmp_path, monkeypatch) -> None:
+    store = _WebSettings(tmp_path / "settings.json")
+    def fail_write(_payload):
+        raise OSError("write failed")
+    monkeypatch.setattr(store, "_write", fail_write)
+    assert not store.release_notes_status("0.5.0-beta", True)["ok"]
+    assert not store.complete_release_notes("0.5.0-beta")
+
+
 def test_shortcuts_persist_with_application_settings(tmp_path) -> None:
     path = tmp_path / "settings.json"
     store = _WebSettings(path)

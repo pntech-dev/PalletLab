@@ -32,6 +32,7 @@
     --color-slate-300: #cad5e2;
     --color-slate-400: #90a1b9;
     --surface-app: var(--color-neutral-200);
+    --surface-overlay: rgb(15 23 42 / 62%);
     --surface-panel: var(--color-white);
     --surface-muted: var(--color-neutral-100);
     --text-primary: var(--color-neutral-700);

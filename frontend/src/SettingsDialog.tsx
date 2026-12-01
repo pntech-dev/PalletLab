@@ -75,6 +75,8 @@ export function SettingsDialog({
     onClose,
     onStartGuide,
     canStartGuide,
+    onShowWhatsNew,
+    hasWhatsNew,
 }: {
     version?: string;
     settings: AppSettings;
@@ -93,6 +95,8 @@ export function SettingsDialog({
     onClose: () => void;
     onStartGuide: () => void;
     canStartGuide: boolean;
+    onShowWhatsNew: () => void;
+    hasWhatsNew: boolean;
 }) {
     const [draft, setDraft] = useState(settings);
     const [hotkeySearch, setHotkeySearch] = useState("");
@@ -1352,11 +1356,10 @@ export function SettingsDialog({
                                 <div className="settings-standard-groups settings-about-groups">
                                     <section className="settings-group">
                                         <h4>Версия ПО</h4>
-                                        <p>
-                                            {version
-                                                ? `Версия: ${version}`
-                                                : "Версия недоступна"}
-                                        </p>
+                                        <div className="settings-version-row">
+                                            <p>{version ? `Версия: ${version}` : "Версия недоступна"}</p>
+                                            <Button variant="tertiary" onClick={onShowWhatsNew} disabled={!hasWhatsNew || saving || cadBusy}>Что нового?</Button>
+                                        </div>
                                     </section>
                                     <section className="settings-group">
                                         <h4>Ссылки и связь с разработчиком</h4>

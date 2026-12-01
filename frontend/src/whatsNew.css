@@ -1,0 +1,26 @@
+.whats-new-backdrop { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 16px; background: var(--surface-overlay); }
+.whats-new-dialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; border-radius: 16px; background: var(--surface-panel); box-shadow: 0 18px 55px rgb(15 23 42 / 24%); animation: whats-new-enter 300ms cubic-bezier(.23, 1, .32, 1) both; }
+.whats-new-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.whats-new-eyebrow, .whats-new-counter { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.whats-new-header h2 { margin: 4px 0 0; color: var(--text-primary); font-size: 20px; line-height: 1.3; }
+button.ui-button.whats-new-close { width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; }
+.whats-new-visual { display: grid; place-items: center; height: 200px; margin-top: 20px; overflow: hidden; border: 1px solid var(--color-neutral-200); border-radius: 12px; background: var(--color-neutral-100); }
+.whats-new-visual > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.whats-new-placeholder { display: grid; justify-items: center; gap: 10px; padding: 16px; color: var(--color-neutral-500); font-size: 12px; text-align: center; }
+.whats-new-content { min-height: 112px; padding-top: 20px; }
+.whats-new-counter { color: var(--color-blue-600); font-variant-numeric: tabular-nums; }
+.whats-new-content h3 { margin: 8px 0; color: var(--color-neutral-800); font-size: 17px; }
+.whats-new-content p { margin: 0; color: var(--color-neutral-600); font-size: 14px; line-height: 1.5; }
+.whats-new-error { color: var(--color-red-700); font-size: 12px; }
+.whats-new-footer, .whats-new-navigation { display: flex; align-items: center; gap: 8px; }
+.whats-new-footer { justify-content: space-between; margin-top: 20px; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .whats-new-navigation button.is-icon-animating .lucide-arrow-left path:first-child { animation: guide-arrow-left-head 400ms ease-in-out; }
+    .whats-new-navigation button.is-icon-animating .lucide-arrow-left path:last-child { animation: guide-arrow-left-shaft 400ms ease-in-out; }
+    .whats-new-navigation button.is-icon-animating .lucide-arrow-right path:first-child { animation: guide-arrow-right-shaft 400ms ease-in-out; }
+    .whats-new-navigation button.is-icon-animating .lucide-arrow-right path:last-child { animation: guide-arrow-right-head 400ms ease-in-out; }
+}
+.release-note-target { outline: 3px solid var(--accent) !important; outline-offset: 4px; }
+@keyframes whats-new-enter { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .whats-new-dialog { animation: none; } }
+@media (max-width: 480px) { .whats-new-dialog { padding: 16px; } .whats-new-visual { height: 150px; } .whats-new-footer .ui-button { padding-inline: 8px; } }

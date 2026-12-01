@@ -188,6 +188,12 @@ class WebApplicationApi:
     def complete_import_onboarding(self) -> dict[str, bool]:
         return {"ok": self._settings.complete_import_onboarding()}
 
+    def release_notes_status(self, has_content: object) -> dict[str, bool]:
+        return self._settings.release_notes_status(__version__, has_content is True)
+
+    def complete_release_notes(self) -> dict[str, bool]:
+        return {"ok": self._settings.complete_release_notes(__version__)}
+
     def save_application_settings(self, settings: object) -> dict[str, object]:
         return self.save_program_settings(settings, None)
 
@@ -458,6 +464,7 @@ class _WebSettings:
     def __init__(self, path: Path | None = None) -> None:
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "PalletLab"
         self._path = path or root / "web_settings.json"
+        self._settings_existed_at_start = self._path.is_file() or (path is None and self._legacy_qt_settings_exist())
         self._lock = Lock()
         self._recovery_closed = False
 
@@ -466,6 +473,16 @@ class _WebSettings:
         "showDimensions": True, "showGrid": True, "camera": "isometric",
         "modelTransparency": 80, "checkUpdates": True, "cacheLimitMb": 5000, "logLimitMb": 300,
     }
+
+    @staticmethod
+    def _legacy_qt_settings_exist() -> bool:
+        # Older desktop releases kept preferences in Qt's Windows registry key.
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\PalletLab\PalletLab"):
+                return True
+        except (ImportError, OSError):
+            return False
 
     @staticmethod
     def _desktop_directory() -> str:
@@ -527,6 +544,61 @@ class _WebSettings:
 
     def complete_import_onboarding(self) -> bool:
         return self._complete_guide("importOnboardingCompleted")
+
+    def release_notes_status(self, version: str, has_content: bool) -> dict[str, bool]:
+        with self._lock:
+            try:
+                try:
+                    payload = json.loads(self._path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                previous = payload.get("lastRunVersion")
+                existing = self._settings_existed_at_start or isinstance(previous, str)
+                if not isinstance(previous, str):
+                    payload["legacyInstallation"] = existing
+                legacy = payload.get("legacyInstallation") is True
+                pending = payload.get("pendingReleaseNotesVersion")
+                if previous != version:
+                    upgraded = existing
+                    if isinstance(previous, str):
+                        from palletlab.update_service import version_key
+                        try:
+                            upgraded = version_key(version) > version_key(previous)
+                        except ValueError:
+                            upgraded = False
+                    pending = version if upgraded and has_content and payload.get("seenReleaseNotesVersion") != version else None
+                if not has_content:
+                    pending = None
+                payload["lastRunVersion"] = version
+                if pending:
+                    payload["pendingReleaseNotesVersion"] = pending
+                else:
+                    payload.pop("pendingReleaseNotesVersion", None)
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._write(payload)
+                return {"ok": True, "legacyUser": legacy, "show": pending == version}
+            except OSError:
+                return {"ok": False, "legacyUser": False, "show": False}
+
+    def complete_release_notes(self, version: str) -> bool:
+        with self._lock:
+            try:
+                try:
+                    payload = json.loads(self._path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                payload["seenReleaseNotesVersion"] = version
+                if payload.get("pendingReleaseNotesVersion") == version:
+                    payload.pop("pendingReleaseNotesVersion", None)
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._write(payload)
+                return True
+            except OSError:
+                return False
 
     def _complete_guide(self, key: str) -> bool:
         with self._lock:
