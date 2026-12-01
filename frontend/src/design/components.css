@@ -3036,6 +3036,23 @@ button.ui-update-check-button.is-found .ui-update-icon--found {
 .settings-about-groups .settings-update {
     color: var(--text-muted);
 }
+.settings-training {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+.settings-training p {
+    min-width: 0;
+}
+.settings-training button {
+    flex-shrink: 0;
+}
+@media (max-width: 780px) {
+    .settings-training {
+        flex-wrap: wrap;
+    }
+}
 .settings-contacts {
     display: grid;
     grid-template-columns: minmax(0, 380px) max-content;

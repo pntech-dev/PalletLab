@@ -49,6 +49,7 @@ import {
 import { manualSectionForSupport } from "./manualBeamSection";
 import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
+import { OnboardingGuide } from "./OnboardingGuide";
 import { Button } from "./design/Button";
 import { Checkbox } from "./design/Checkbox";
 import { Combobox } from "./design/Combobox";
@@ -402,6 +403,10 @@ declare global {
                 ) => Promise<CommandResponse>;
                 default_project: () => Promise<object>;
                 application_settings: () => Promise<AppSettings>;
+                onboarding_completed: () => Promise<boolean>;
+                complete_onboarding: () => Promise<{ ok: boolean }>;
+                import_onboarding_completed: () => Promise<boolean>;
+                complete_import_onboarding: () => Promise<{ ok: boolean }>;
                 storage_usage: () => Promise<{ cache: number; logs: number; other: number }>;
                 clear_storage: (category: "cache" | "logs") => Promise<{ ok: boolean; usage: { cache: number; logs: number; other: number } }>;
                 recovery_project: () => Promise<Project | null>;
@@ -542,6 +547,10 @@ declare global {
 export function App() {
     useEffect(() => installIconHoverAnimations(), []);
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
+    const [guideOpen, setGuideOpen] = useState(false);
+    const [importGuideCompleted, setImportGuideCompleted] = useState(false);
+    const [importGuidePhase, setImportGuidePhase] = useState<"off" | "armed" | "intro" | "waiting" | "result">("off");
+    const importGuideRestoreExpanded = useRef(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [settingsInitialSection, setSettingsInitialSection] = useState<
         "general" | "cad"
@@ -649,6 +658,19 @@ export function App() {
     const layerPlaceholderRef = useRef<HTMLDivElement>(null);
     const floatingLayerRef = useRef<HTMLElement>(null);
     const directionsRef = useRef<HTMLDivElement>(null);
+    const guideViewSnapshot = useRef<{
+        expandedLayerId: string | null;
+        viewportExpanded: boolean;
+        scrollTop: number;
+        scrollLeft: number;
+    } | null>(null);
+    const restoreGuideScroll = useRef<{ top: number; left: number } | null>(null);
+    useLayoutEffect(() => {
+        if (guideOpen || !restoreGuideScroll.current || !directionsRef.current) return;
+        directionsRef.current.scrollTop = restoreGuideScroll.current.top;
+        directionsRef.current.scrollLeft = restoreGuideScroll.current.left;
+        restoreGuideScroll.current = null;
+    }, [guideOpen, expandedLayerId]);
     const pendingSiblingTops = useRef<Map<string, number> | null>(null);
     const pendingDropRect = useRef<{ id: string; rect: DOMRect } | null>(null);
     const layerFlipAnimations = useRef(new Map<string, Animation>());
@@ -1544,12 +1566,18 @@ export function App() {
                     defaultProject,
                     loadedSettings,
                     updateState,
+                    onboardingCompleted,
+                    importOnboardingCompleted,
                 ] = await Promise.all([
                     api.status(),
                     api.default_project(),
                     api.application_settings(),
                     api.update_status(),
+                    api.onboarding_completed(),
+                    api.import_onboarding_completed(),
                 ]);
+                setGuideOpen(!onboardingCompleted);
+                setImportGuideCompleted(importOnboardingCompleted);
                 setUpdate(updateState);
                 setLastUpdateCheck(updateState.lastCheckedAt ?? null);
                 setSettings({ ...loadedSettings, shortcuts: normalizeShortcuts(loadedSettings.shortcuts) });
@@ -2022,6 +2050,7 @@ export function App() {
             );
             return;
         }
+        setImportGuidePhase(importGuideCompleted ? "off" : "armed");
         stepImportStartedAt.current = performance.now();
         stepRestoreGeneration.current += 1;
         setStepRestoreError(null);
@@ -2148,6 +2177,7 @@ export function App() {
                         );
                     if (cancelled) return;
                     setStepModel(prepared);
+                    setImportGuidePhase(current => current === "armed" ? "intro" : current);
                     setStepModelGeneration((value) => value + 1);
                     setFitRequest((value) => value + 1);
                 } else {
@@ -2246,6 +2276,7 @@ export function App() {
                 );
                 setSelectedStepFace(null);
                 setStepPalletBuilt(true);
+                setImportGuidePhase(current => current === "waiting" ? "result" : current);
                 setIncludeExportModel(true);
                 setIncludePackagingDrawing(true);
                 setCameraRequest((value) => value + 1);
@@ -4150,6 +4181,43 @@ export function App() {
         </>
     );
 
+    function startGuideFromSettings() {
+        guideViewSnapshot.current = {
+            expandedLayerId,
+            viewportExpanded,
+            scrollTop: directionsRef.current?.scrollTop ?? 0,
+            scrollLeft: directionsRef.current?.scrollLeft ?? 0,
+        };
+        if (viewportExpanded) toggleViewportExpanded();
+        if (!expandedLayerId) setExpandedLayerId(project?.pallet.layers.at(-1)?.id ?? null);
+        closeSettings();
+        setGuideOpen(true);
+    }
+
+    function closeGuide() {
+        const snapshot = guideViewSnapshot.current;
+        guideViewSnapshot.current = null;
+        if (snapshot) {
+            restoreGuideScroll.current = { top: snapshot.scrollTop, left: snapshot.scrollLeft };
+            setExpandedLayerId(snapshot.expandedLayerId);
+            if (snapshot.viewportExpanded && !viewportExpanded) toggleViewportExpanded();
+        }
+        setGuideOpen(false);
+    }
+
+    function closeImportGuide() {
+        setImportGuidePhase("off");
+        if (importGuideRestoreExpanded.current && !viewportExpanded) toggleViewportExpanded();
+        importGuideRestoreExpanded.current = false;
+    }
+
+    useEffect(() => {
+        if ((importGuidePhase === "intro" || importGuidePhase === "result") && viewportExpanded && viewportTransition === "none") {
+            importGuideRestoreExpanded.current = true;
+            toggleViewportExpanded();
+        }
+    }, [importGuidePhase, viewportExpanded, viewportTransition]);
+
     return (
         <TooltipProvider delay={350}>
             <main className="app-shell">
@@ -4157,6 +4225,7 @@ export function App() {
                     <img className="app-brand" src={logo} alt="Pallet Lab" />
                     <nav
                         className="app-actions"
+                        data-guide="project-actions"
                         aria-label="Действия с проектом"
                     >
                         <Tooltip content="Открыть сохранённый проект поддона" shortcut={shortcutHint("open")}>
@@ -4211,6 +4280,7 @@ export function App() {
                             <Button
                                 variant="ghost"
                                 onClick={() => void importStepModel()}
+                                data-guide="import"
                                 disabled={
                                     !status ||
                                     stepImportPhase(
@@ -4318,6 +4388,8 @@ export function App() {
                         }}
                         onClose={closeSettings}
                         onSave={saveApplicationSettings}
+                        onStartGuide={startGuideFromSettings}
+                        canStartGuide={Boolean(project && calculation?.ok)}
                     />
                 ) : null}
                 {resetOpen ? (
@@ -4361,7 +4433,7 @@ export function App() {
                                         className="layer-stack"
                                         aria-label="Слои поддона"
                                     >
-                                        <div className="layer-stack-heading">
+                                        <div className="layer-stack-heading" data-guide="layers-toolbar">
                                             <h2>Слои поддона</h2>
                                             <div
                                                 className="layer-toolbar"
@@ -4736,6 +4808,7 @@ export function App() {
                                                                 layer.id ? (
                                                                     <fieldset
                                                                         className="layer-card-content"
+                                                                        data-guide="layer-settings"
                                                                         disabled={isLocked(
                                                                             layer.id,
                                                                         )}
@@ -5092,7 +5165,7 @@ export function App() {
                                         </div>
                                     </section>
                                     {project ? (
-                                        <fieldset className="pallet-margins">
+                                        <fieldset className="pallet-margins" data-guide="margins">
                                             <h2>Отступы поддона</h2>
                                             <p>
                                                 Введите отступы от краёв поддона
@@ -5249,6 +5322,7 @@ export function App() {
                     </aside>
                     <section
                         className="viewport-panel"
+                        data-guide="viewport"
                         aria-label="3D просмотр"
                     >
                         {calculation?.ok && calculation.snapshot?.pallet ? (
@@ -5552,6 +5626,23 @@ export function App() {
                         ) : null}
                     </section>
                 </div>
+                {guideOpen && status && project && calculation?.ok && !updateModalVisible && !viewportExpanded && viewportTransition === "none" ? (
+                    <OnboardingGuide onClose={closeGuide} onComplete={async () => {
+                        const api = window.pywebview?.api;
+                        if (!api) return false;
+                        try { return (await api.complete_onboarding()).ok; }
+                        catch { return false; }
+                    }} />
+                ) : null}
+                {!guideOpen && !updateModalVisible && !viewportExpanded && viewportTransition === "none" && (importGuidePhase === "intro" || importGuidePhase === "result") ? (
+                    <OnboardingGuide variant="import" initialIndex={importGuidePhase === "result" ? 1 : 0} onSelectSupport={() => setImportGuidePhase("waiting")} onClose={closeImportGuide} onComplete={async () => {
+                        try {
+                            const result = await window.pywebview?.api?.complete_import_onboarding();
+                            if (result?.ok) setImportGuideCompleted(true);
+                            return result?.ok === true;
+                        } catch { return false; }
+                    }} />
+                ) : null}
                 {updateModalVisible ? (
                     <div className="modal-backdrop">
                         <section

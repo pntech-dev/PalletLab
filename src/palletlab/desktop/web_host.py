@@ -176,6 +176,18 @@ class WebApplicationApi:
     def application_settings(self) -> dict[str, object]:
         return self._settings.application_settings()
 
+    def onboarding_completed(self) -> bool:
+        return self._settings.onboarding_completed()
+
+    def complete_onboarding(self) -> dict[str, bool]:
+        return {"ok": self._settings.complete_onboarding()}
+
+    def import_onboarding_completed(self) -> bool:
+        return self._settings.import_onboarding_completed()
+
+    def complete_import_onboarding(self) -> dict[str, bool]:
+        return {"ok": self._settings.complete_import_onboarding()}
+
     def save_application_settings(self, settings: object) -> dict[str, object]:
         return self.save_program_settings(settings, None)
 
@@ -495,6 +507,42 @@ class _WebSettings:
 
     def save_application_settings(self, value: object) -> bool:
         return self.save_program_settings(value, None)
+
+    def onboarding_completed(self) -> bool:
+        return self._guide_completed("onboardingCompleted")
+
+    def import_onboarding_completed(self) -> bool:
+        return self._guide_completed("importOnboardingCompleted")
+
+    def _guide_completed(self, key: str) -> bool:
+        with self._lock:
+            try:
+                payload = json.loads(self._path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return False
+        return isinstance(payload, dict) and payload.get(key) is True
+
+    def complete_onboarding(self) -> bool:
+        return self._complete_guide("onboardingCompleted")
+
+    def complete_import_onboarding(self) -> bool:
+        return self._complete_guide("importOnboardingCompleted")
+
+    def _complete_guide(self, key: str) -> bool:
+        with self._lock:
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    payload = json.loads(self._path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                payload[key] = True
+                self._write(payload)
+                return True
+            except OSError:
+                return False
 
     def save_program_settings(self, value: object, solidworks: object) -> bool:
         if (not isinstance(value, dict) or not self._valid_settings(value)

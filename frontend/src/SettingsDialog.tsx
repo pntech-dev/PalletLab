@@ -73,6 +73,8 @@ export function SettingsDialog({
     onInstallUpdate,
     onSave,
     onClose,
+    onStartGuide,
+    canStartGuide,
 }: {
     version?: string;
     settings: AppSettings;
@@ -89,6 +91,8 @@ export function SettingsDialog({
         solidworks: SolidWorksOptions | null,
     ) => Promise<boolean>;
     onClose: () => void;
+    onStartGuide: () => void;
+    canStartGuide: boolean;
 }) {
     const [draft, setDraft] = useState(settings);
     const [hotkeySearch, setHotkeySearch] = useState("");
@@ -1576,6 +1580,15 @@ export function SettingsDialog({
                                                             ? "Не удалось скачать обновление."
                                                             : null}
                                         </p>
+                                    </section>
+                                    <section className="settings-group">
+                                        <h4>Обучение</h4>
+                                        <div className="settings-training">
+                                            <p>Познакомьтесь с основными возможностями Pallet Lab.</p>
+                                            <Button variant="secondary" onClick={onStartGuide} disabled={!canStartGuide || saving || cadBusy}>
+                                                Пройти обучение
+                                            </Button>
+                                        </div>
                                     </section>
                                 </div>
                             )}

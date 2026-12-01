@@ -367,6 +367,48 @@ def test_application_settings_persist_and_do_not_replace_cad_settings(tmp_path) 
     assert store.application_settings() == settings
 
 
+def test_onboarding_completion_persists_without_changing_other_settings(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    store = _WebSettings(path)
+    settings = store.application_settings()
+    assert not store.onboarding_completed()
+    assert store.save_application_settings(settings)
+    assert store.save_drawing_template("kompas", "drawing.cdt")
+    assert not _WebSettings(path).onboarding_completed()
+
+    assert store.complete_onboarding()
+    reloaded = _WebSettings(path)
+    assert reloaded.onboarding_completed()
+    assert reloaded.application_settings() == settings
+    assert reloaded.drawing_templates() == {"kompas": "drawing.cdt"}
+    assert reloaded.save_application_settings({**settings, "rounding": "5"})
+    assert _WebSettings(path).onboarding_completed()
+
+
+def test_onboarding_completion_reports_write_failure(tmp_path, monkeypatch) -> None:
+    store = _WebSettings(tmp_path / "settings.json")
+    def fail_write(_payload):
+        raise OSError("write failed")
+    monkeypatch.setattr(store, "_write", fail_write)
+    assert not store.complete_onboarding()
+    assert not store.onboarding_completed()
+
+
+def test_import_onboarding_completion_is_independent_and_persistent(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    store = _WebSettings(path)
+    assert not store.onboarding_completed()
+    assert not store.import_onboarding_completed()
+    assert store.complete_onboarding()
+    assert not store.import_onboarding_completed()
+    assert store.complete_import_onboarding()
+    reloaded = _WebSettings(path)
+    assert reloaded.onboarding_completed()
+    assert reloaded.import_onboarding_completed()
+    assert reloaded.save_application_settings(reloaded.application_settings())
+    assert _WebSettings(path).import_onboarding_completed()
+
+
 def test_shortcuts_persist_with_application_settings(tmp_path) -> None:
     path = tmp_path / "settings.json"
     store = _WebSettings(path)
