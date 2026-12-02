@@ -53,6 +53,29 @@ def test_viewport_error_diagnostic_is_local_and_bounded(tmp_path, monkeypatch) -
     assert log.read_text(encoding="utf-8") == "Error: example\nComponent stack"
 
 
+def test_editor_event_records_values_and_rejects_invalid_data(caplog) -> None:
+    api = WebApplicationApi()
+    with caplog.at_level("INFO", logger="palletlab.editor"):
+        assert api.report_editor_event("project.change", {"rounding": {"before": 5, "after": 50}}) == {"ok": True}
+    assert '"after":50' in caplog.text
+    assert api.report_editor_event("unknown", {}) == {"ok": False}
+    assert api.report_editor_event("project.change", {"payload": "x" * 250_001}) == {"ok": False}
+
+
+def test_beam_edit_logs_selection_and_section_without_project(monkeypatch, caplog) -> None:
+    api = WebApplicationApi()
+    monkeypatch.setattr("palletlab.desktop.web_host.ApplicationService.change_beam_sections",
+                        lambda _self, _project, _selection, _section: {"ok": True})
+    with caplog.at_level("INFO", logger="palletlab.operations"):
+        result = api.change_beam_sections({"secret": "project-content"}, {"layer-1": [2]}, {"height": 70, "width": 50})
+    assert result == {"ok": True}
+    assert "beam.change_section.start" in caplog.text
+    assert '"layer-1": [2]' in caplog.text
+    assert '"height": 70' in caplog.text
+    assert "beam.change_section.completed" in caplog.text
+    assert "project-content" not in caplog.text
+
+
 def test_restore_step_uses_import_service_and_reports_missing_path(monkeypatch, tmp_path) -> None:
     api = WebApplicationApi()
     source = str(tmp_path / "model.step")

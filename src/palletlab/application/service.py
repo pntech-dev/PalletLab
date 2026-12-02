@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
 from math import isfinite
 from pathlib import Path
 from typing import Any, cast
@@ -29,6 +30,8 @@ from palletlab.exporters.drawings import (
 )
 from palletlab.exporters.kompas import create_drawings as create_kompas_drawings
 from palletlab.exporters.solidworks import create_drawings as create_solidworks_drawings
+
+LOGGER = logging.getLogger(__name__)
 
 
 class ApplicationService:
@@ -305,6 +308,7 @@ class ApplicationService:
             state = project_from_dict(project)
             save_project(Path(path), state, history)
         except (OSError, ProjectPersistenceError) as exc:
+            LOGGER.exception("project.save.failed")
             return {"ok": False, "error": str(exc)}
         return {"ok": True}
 
@@ -318,6 +322,7 @@ class ApplicationService:
                 "history_warning": history_warning,
             }
         except (OSError, ProjectPersistenceError) as exc:
+            LOGGER.exception("project.load.failed")
             return {"ok": False, "error": str(exc)}
 
     def export_kompas(
@@ -360,6 +365,7 @@ class ApplicationService:
             else:
                 output = export_kompas_pallet(result, directory, state.material_id, include_assembly)
         except KompasExportError as exc:
+            LOGGER.exception("cad.export_kompas.failed")
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "output": str(output)}
 
@@ -414,6 +420,7 @@ class ApplicationService:
                     include_assembly=include_assembly,
                 )
         except SolidWorksExportError as exc:
+            LOGGER.exception("cad.export_solidworks.failed")
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "output": str(output)}
 
@@ -479,6 +486,7 @@ class ApplicationService:
         except DrawingTemplateError as exc:
             return {"ok": False, "error": str(exc), "needsTemplate": True}
         except DrawingExportError as exc:
+            LOGGER.exception("cad.create_drawings.failed")
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "output": str(output)}
 

@@ -1,4 +1,5 @@
 import { toast } from "./design/Toast";
+import { editorChanges, editorProjectState } from "./editorDiagnostics";
 import { formatSupportDistances } from "./distanceFormatting";
 import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
 import {
@@ -400,6 +401,7 @@ declare global {
                 report_viewport_error?: (
                     details: string,
                 ) => Promise<{ ok: boolean }>;
+                report_editor_event?: (event: string, data: object) => Promise<{ ok: boolean }>;
                 copy_text: (value: string) => Promise<CommandResponse>;
                 open_contact: (
                     kind: "repository" | "email",
@@ -1303,6 +1305,56 @@ export function App() {
     const [historyReadErrorOpen, setHistoryReadErrorOpen] = useState(false);
     const undoStack = useRef<Project[]>([]);
     const redoStack = useRef<Project[]>([]);
+    const lastDiagnosticProject = useRef<ReturnType<typeof editorProjectState> | null>(null);
+    const diagnosticSequence = useRef(0);
+
+    function reportEditorEvent(event: string, data: object) {
+        const report = window.pywebview?.api?.report_editor_event;
+        if (!report) return;
+        try {
+            const sequence = ++diagnosticSequence.current;
+            const serialized = JSON.stringify(data);
+            if (serialized.length <= 100_000) {
+                void report(event, { sequence, ...data }).catch(() => {});
+            } else {
+                const count = Math.ceil(serialized.length / 100_000);
+                for (let index = 0; index < count; index++) {
+                    void report(event, { sequence, part: index + 1, parts: count,
+                        json: serialized.slice(index * 100_000, (index + 1) * 100_000) }).catch(() => {});
+                }
+            }
+        } catch {
+            // Diagnostics must not interrupt an editing operation.
+        }
+    }
+
+    useEffect(() => {
+        if (!project) return;
+        const next = editorProjectState(project);
+        const previous = lastDiagnosticProject.current;
+        if (!previous) {
+            reportEditorEvent("project.state", { state: next });
+        } else {
+            const changes = editorChanges(previous, next);
+            if (Object.keys(changes).length) reportEditorEvent("project.change", { changes });
+        }
+        lastDiagnosticProject.current = JSON.parse(JSON.stringify(next));
+    }, [project]);
+
+    useEffect(() => {
+        if (!project) return;
+        reportEditorEvent("tool.state", {
+            beamTool, insertionMode, dimensionEditing, section, sectionPreset,
+            selectedBeams: selectedBeams.map(({ layerId, physicalLayerId, layerIndex }) => ({ layerId, physicalLayerId, layerIndex })),
+            selectedDimension: selectedDimension ? { layerId: selectedDimension.layerId, index: selectedDimension.index } : null,
+            distanceValue, selectedSlot, insertionGap, manualDistance, manualReferenceMode, manualReferenceFace,
+            manualSupports: manualSupports.map(({ beam, point }) => ({ layerId: beam.layerId, layerIndex: beam.layerIndex, point })),
+            manualReference: manualReference ? { layerId: manualReference.layerId, layerIndex: manualReference.layerIndex } : null,
+            manualSecondReference: manualSecondReference ? { layerId: manualSecondReference.beam.layerId, layerIndex: manualSecondReference.beam.layerIndex, face: manualSecondReference.face } : null,
+        });
+    }, [beamTool, insertionMode, dimensionEditing, section, sectionPreset, selectedBeams, selectedDimension,
+        distanceValue, selectedSlot, insertionGap, manualDistance, manualReferenceMode, manualReferenceFace,
+        manualSupports, manualReference, manualSecondReference, Boolean(project)]);
     const currentHistory = useMemo(
         () =>
             JSON.stringify({
@@ -1449,6 +1501,7 @@ export function App() {
     }, []);
 
     function showViewportToolError(message: string, silent = false) {
+        reportEditorEvent("tool.action", { id: "error", message });
         if (!silent) toast(/не удалось|ошибка/i.test(message) ? "error" : "warning", message);
         if (viewportToolErrorTimeout.current !== null) {
             window.clearTimeout(viewportToolErrorTimeout.current);
@@ -1555,6 +1608,7 @@ export function App() {
         finishFormEdit();
         const previous = undoStack.current.pop();
         if (!project || !previous) return;
+        reportEditorEvent("tool.action", { id: "undo" });
         redoStack.current.push(copyProject(project));
         if (
             JSON.stringify(project.step_model) !==
@@ -1570,6 +1624,7 @@ export function App() {
         finishFormEdit();
         const next = redoStack.current.pop();
         if (!project || !next) return;
+        reportEditorEvent("tool.action", { id: "redo" });
         undoStack.current.push(copyProject(project));
         if (
             JSON.stringify(project.step_model) !==
@@ -3033,7 +3088,7 @@ export function App() {
                 target.blur();
                 lastFocusViaPointer.current = false;
             }
-            const tool = (id: string) => { const item = toolbarItems.find(entry => entry.id === id); if (item && !item.disabled) item.onClick(); };
+            const tool = (id: string) => { const item = toolbarItems.find(entry => entry.id === id); if (item && !item.disabled) { reportEditorEvent("tool.action", { id, source: "shortcut" }); item.onClick(); } };
             switch (command.id) {
                 case "open": if (status) requestProjectAction("open"); break;
                 case "save": if (project && !saving && hasUnsavedChanges) void saveProject(); break;
@@ -4051,7 +4106,7 @@ export function App() {
                 ]
                     .filter(Boolean)
                     .join(" ")}
-                onClick={item.onClick}
+                onClick={() => { reportEditorEvent("tool.action", { id: item.id, source: "toolbar" }); item.onClick(); }}
                 disabled={item.disabled}
                 aria-pressed={item.selectable ? item.selected : undefined}
                 aria-label={item.ariaLabel}

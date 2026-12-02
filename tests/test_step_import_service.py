@@ -6,6 +6,7 @@ import numpy as np
 from palletlab.application.step_import_service import (
     StepImportService,
     _cached_web_asset,
+    _asset_diagnostics,
     _model_bearing_height,
     _model_pallet_layers,
     _viewport_transform,
@@ -57,6 +58,11 @@ def test_first_step_import_prepares_web_asset_in_worker(tmp_path, monkeypatch):
     service._run("operation", source)
     assert service.status("operation")["state"] == "completed", service.status("operation")
     assert _cached_web_asset(source) is not None
+    worker_log = next((tmp_path / "PalletLab" / "logs").glob("*/*-step-*.log")).read_text(encoding="utf-8")
+    assert '"faceCount": 6' in worker_log
+    assert '"triangleCount":' in worker_log
+    assert '"vertexCount":' in worker_log
+    assert "operation=operation" in worker_log
 
     def fail_reload(_path):
         raise AssertionError("The main process must not reload the large STEP cache")
@@ -144,6 +150,10 @@ def test_step_asset_keeps_triangle_to_cad_face_mapping(tmp_path, monkeypatch):
     ]
     assert values("edgeCells", "<u4") == [3, 0, 1, 2]
     assert header["bounds"] == [0.0, 100.0, 0.0, 200.0, 0.0, 300.0]
+    metrics = _asset_diagnostics(Path(asset["path"]))
+    assert metrics["triangleCount"] == 1
+    assert metrics["vertexCount"] == 3
+    assert metrics["selectableFaceCount"] == 1
     assert _cached_web_asset(Model.source_path) == Path(asset["path"])
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 import stat
@@ -13,6 +14,8 @@ import zipfile
 
 from palletlab.update_service import Release, download_verified, fetch_newer_release
 from palletlab.version import __version__
+
+LOGGER = logging.getLogger(__name__)
 
 
 class _DownloadCancelled(Exception):
@@ -92,6 +95,7 @@ class UpdateManager:
         return self.status()
 
     def _check(self) -> None:
+        LOGGER.info("update.check.start")
         try:
             release = fetch_newer_release(__version__)
             with self._lock:
@@ -109,7 +113,9 @@ class UpdateManager:
                 self._status = {"state": "available", "version": release.version} if release else {"state": "current"}
                 if release and self._manual_only:
                     self._status["manualOnly"] = True
+            LOGGER.info("update.check.completed available=%s", release is not None)
         except Exception:
+            LOGGER.exception("update.check.failed")
             with self._lock:
                 if self._package is not None and self._release is not None and self._package.is_file():
                     self._status = {"state": "ready", "version": self._release.version}
@@ -139,6 +145,7 @@ class UpdateManager:
             return dict(self._status)
 
     def _download(self, release: Release) -> None:
+        LOGGER.info("update.download.start version=%s", release.version)
         def progress(received: int, total: int) -> None:
             if self._download_cancelled.is_set():
                 raise _DownloadCancelled()
@@ -154,12 +161,15 @@ class UpdateManager:
                     return
                 self._package = package
                 self._status = {"state": "ready", "version": release.version}
+            LOGGER.info("update.download.completed version=%s", release.version)
         except _DownloadCancelled:
+            LOGGER.info("update.download.cancelled")
             with self._lock:
                 self._status = {"state": "available", "version": release.version}
                 if self._manual_only:
                     self._status["manualOnly"] = True
         except Exception as exc:
+            LOGGER.exception("update.download.failed")
             with self._lock:
                 self._status = {"state": "failed", "version": release.version, "error": str(exc)}
 
@@ -176,6 +186,7 @@ class UpdateManager:
                 cwd=str(updater.parent),
             )
         except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            LOGGER.exception("update.launch.failed")
             with self._lock:
                 self._status = {"state": "ready", "version": self._release.version if self._release else "", "error": str(exc)}
                 return dict(self._status)

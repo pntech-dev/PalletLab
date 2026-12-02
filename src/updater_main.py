@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import shutil
 import stat
 import subprocess
@@ -28,6 +29,7 @@ class InstallWorker(QThread):
 
     def run(self) -> None:
         staging: Path | None = None
+        logging.getLogger("palletlab.updater").info("update.install.start")
         try:
             self.progress.emit(10, "Ожидание завершения PalletLab…")
             deadline = time.monotonic() + 3
@@ -51,8 +53,10 @@ class InstallWorker(QThread):
             self.progress.emit(70, "Установка новой версии…")
             _install_application_files(self.app_dir, extracted)
             self.progress.emit(100, "Обновление установлено.")
+            logging.getLogger("palletlab.updater").info("update.install.completed")
             self.finished_install.emit(str(self.app_dir / "PalletLab.exe"))
         except Exception as exc:
+            logging.getLogger("palletlab.updater").exception("update.install.failed")
             self.failed.emit(str(exc))
         finally:
             if staging is not None:
@@ -234,6 +238,10 @@ class UpdaterDialog(QDialog):
 
 
 def main() -> int:
+    from palletlab.logging_setup import configure_logging, install_exception_hooks
+
+    configure_logging("updater")
+    install_exception_hooks()
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
     parser.add_argument("--app-dir", required=True)

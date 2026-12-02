@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import webbrowser
@@ -24,6 +25,7 @@ from palletlab.application.snapshots import SNAPSHOT_VERSION
 from palletlab.core.persistence import ProjectPersistenceError, project_from_dict
 from palletlab.exporters.solidworks import SolidWorksMaterialLibraryError, available_materials
 from palletlab.version import __version__
+from palletlab.logging_setup import log_edit_operation, log_operation
 
 
 class WebApplicationApi:
@@ -52,12 +54,26 @@ class WebApplicationApi:
         """Keep the latest 3D rendering exception locally for troubleshooting."""
         if not isinstance(details, str) or not details or len(details) > 16000:
             return {"ok": False}
+        logging.getLogger("palletlab.viewport").error("viewport.failed details=%s", details)
         try:
             root = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "PalletLab"
             root.mkdir(parents=True, exist_ok=True)
             (root / "viewport-error.log").write_text(details, encoding="utf-8")
         except OSError:
             return {"ok": False}
+        return {"ok": True}
+
+    def report_editor_event(self, event: object, data: object) -> dict[str, bool]:
+        """Record bounded editor diagnostics sent by the local web interface."""
+        if event not in ("project.state", "project.change", "tool.state", "tool.action") or not isinstance(data, dict):
+            return {"ok": False}
+        try:
+            payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError, RecursionError):
+            return {"ok": False}
+        if len(payload) > 250_000:
+            return {"ok": False}
+        logging.getLogger("palletlab.editor").info("%s data=%s", event, payload)
         return {"ok": True}
 
     def copy_text(self, value: object) -> dict[str, object]:
@@ -129,26 +145,35 @@ class WebApplicationApi:
 
     def calculate(self, project: object) -> dict[str, Any]:
         """Calculate a persisted project payload for the React frontend."""
-        return ApplicationService().calculate(project)
+        result = ApplicationService().calculate(project)
+        if not result.get("ok"):
+            logging.getLogger("palletlab.operations").info("project.calculate.failed")
+        return result
 
+    @log_edit_operation("beam.delete")
     def delete_beams(self, project: object, selection: object) -> dict[str, Any]:
         """Apply a web viewport beam selection through the domain controller."""
         return ApplicationService().delete_beams(project, selection)
 
+    @log_edit_operation("beam.change_section")
     def change_beam_sections(self, project: object, selection: object, section: object) -> dict[str, Any]:
         """Change selected beam cross-sections through the domain controller."""
         return ApplicationService().change_beam_sections(project, selection, section)
 
+    @log_edit_operation("beam.change_distance")
     def change_beam_distance(self, project: object, target: object, face_distance: object) -> dict[str, Any]:
         """Apply an editable viewport dimension through the domain controller."""
         return ApplicationService().change_beam_distance(project, target, face_distance)
 
+    @log_edit_operation("beam.insert")
     def insert_beam(self, project: object, slot: object, clear_gap: object) -> dict[str, Any]:
         return ApplicationService().insert_beam(project, slot, clear_gap)
 
+    @log_edit_operation("beam.add_manual")
     def add_manual_beam(self, project: object, supports: object, options: object) -> dict[str, Any]:
         return ApplicationService().add_manual_beam(project, supports, options)
 
+    @log_edit_operation("layer.duplicate")
     def duplicate_layer(self, project: object, layer_id: object) -> dict[str, Any]:
         return ApplicationService().duplicate_layer(project, layer_id)
 
@@ -220,6 +245,7 @@ class WebApplicationApi:
     def materials(self) -> list[dict[str, str]]:
         return ApplicationService().materials()
 
+    @log_operation("project.save")
     def save_project(
         self, project: object, save_as: bool = False, history: object | None = None
     ) -> dict[str, Any]:
@@ -232,6 +258,7 @@ class WebApplicationApi:
             self._settings.remember_recent_project(path)
         return response
 
+    @log_operation("project.open")
     def open_project(self) -> dict[str, Any]:
         path = self._choose_file("open")
         if path is None:
@@ -245,6 +272,7 @@ class WebApplicationApi:
     def recent_projects(self) -> list[dict[str, object]]:
         return self._settings.recent_projects()
 
+    @log_operation("project.open_recent")
     def open_recent_project(self, path: object) -> dict[str, Any]:
         if not isinstance(path, str) or not any(item["path"] == path for item in self._settings.recent_projects()):
             return {"ok": False, "error": "Проект отсутствует в списке недавних."}
@@ -261,6 +289,7 @@ class WebApplicationApi:
         directory = self._choose_directory("Выберите папку для сохранения CAD-экспорта")
         return {"ok": False, "cancelled": True} if directory is None else {"ok": True, "path": directory}
 
+    @log_operation("cad.export_kompas")
     def export_kompas(
         self,
         project: object,
@@ -304,6 +333,7 @@ class WebApplicationApi:
         except SolidWorksMaterialLibraryError as exc:
             return {"ok": False, "error": str(exc)}
 
+    @log_operation("cad.export_solidworks")
     def export_solidworks(
         self,
         project: object,
@@ -337,6 +367,7 @@ class WebApplicationApi:
             "error": "Не удалось сохранить шаблон чертежа.",
         }
 
+    @log_operation("cad.create_drawings")
     def create_drawings(
         self,
         project: object,
@@ -402,6 +433,7 @@ class WebApplicationApi:
             response["assetUrl"] = self._assets.register(Path(asset_path))
         return response
 
+    @log_edit_operation("step.build_pallet")
     def build_step_pallet(self, operation_id: object, project: object, face_index: object) -> dict[str, Any]:
         return self._step_imports.build_pallet(operation_id, project, face_index)
 

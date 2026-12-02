@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import hashlib
 from dataclasses import replace
@@ -25,6 +26,7 @@ from palletlab.step_performance import StepPerformanceTrace, geometry_footprint,
 
 
 _MODEL_STANDARD_SECTION = BeamSection(70, 50)
+LOGGER = logging.getLogger(__name__)
 
 
 class StepImportService:
@@ -61,6 +63,7 @@ class StepImportService:
                 "path": str(path),
             }
         if cached_asset is not None:
+            LOGGER.info("step.import.cached operation=%s asset=%s", operation_id, json.dumps(_asset_diagnostics(cached_asset)))
             return self.status(operation_id)
         Thread(target=self._run, args=(operation_id, path), daemon=True).start()
         return self.status(operation_id)
@@ -108,6 +111,8 @@ class StepImportService:
             cached_asset = _cached_web_asset(Path(str(status["path"])))
             if cached_asset is not None:
                 trace.checkpoint("asset-cache-hit", assetBytes=cached_asset.stat().st_size)
+                LOGGER.info("step.snapshot.cached operation=%s asset=%s", operation_id,
+                            json.dumps(_asset_diagnostics(cached_asset)))
                 report = trace.report()
                 write_step_performance("model-snapshot", report)
                 return {"ok": True, "assetPath": str(cached_asset), "performance": report}
@@ -118,9 +123,11 @@ class StepImportService:
             asset = _write_model_asset(model)
             trace.checkpoint("snapshot-packed", **asset["metrics"])
             report = trace.report()
+            LOGGER.info("step.snapshot.completed operation=%s trace=%s", operation_id, json.dumps(report))
             write_step_performance("model-snapshot", report)
             return {"ok": True, "assetPath": asset["path"], "performance": report}
         except Exception as exc:
+            LOGGER.exception("step.snapshot.failed operation=%s", operation_id)
             trace.checkpoint("failed", error=str(exc))
             write_step_performance("model-snapshot", trace.report())
             return {"ok": False, "error": str(exc)}
@@ -135,6 +142,7 @@ class StepImportService:
         if status.get("state") != "completed":
             return {"ok": False, "error": "STEP-модель ещё не подготовлена."}
         trace = StepPerformanceTrace()
+        LOGGER.info("step.build.start operation=%s face=%s", operation_id, face_index)
         try:
             from palletlab.application.service import ApplicationService
             from palletlab.application.snapshots import project_snapshot
@@ -192,6 +200,7 @@ class StepImportService:
                 bearingHeight=bearing_height,
             )
             report = trace.report()
+            LOGGER.info("step.build.completed operation=%s face=%s trace=%s", operation_id, face_index, json.dumps(report))
             write_step_performance("build-pallet", report)
             return {
                 "ok": True,
@@ -203,15 +212,18 @@ class StepImportService:
                 "performance": report,
             }
         except (CalculationError, ProjectPersistenceError, RuntimeError, ValueError) as exc:
+            LOGGER.warning("step.build.failed operation=%s type=%s", operation_id, type(exc).__name__)
             trace.checkpoint("failed", error=str(exc))
             write_step_performance("build-pallet", trace.report())
             return {"ok": False, "error": str(exc)}
 
     def _run(self, operation_id: str, path: Path) -> None:
         process: subprocess.Popen[str] | None = None
+        LOGGER.info("step.import.start operation=%s", operation_id)
         try:
             environment = os.environ.copy()
             environment["PALLETLAB_STEP_WEB_ASSET"] = "1"
+            environment["PALLETLAB_LOG_OPERATION"] = operation_id
             source_root = str(Path(__file__).resolve().parents[2])
             environment["PYTHONPATH"] = source_root + os.pathsep + environment.get("PYTHONPATH", "")
             arguments = (
@@ -259,13 +271,17 @@ class StepImportService:
             with self._lock:
                 cancelling = self._operations[operation_id]["state"] == "cancelling"
             if cancelling:
+                LOGGER.info("step.import.cancelled operation=%s", operation_id)
                 self._finish(operation_id, "cancelled", "Загрузка STEP-модели отменена.")
             elif exit_code == 0 and worker_done and worker_error is None:
+                LOGGER.info("step.import.completed operation=%s", operation_id)
                 self._finish(operation_id, "completed", "STEP-модель подготовлена и сохранена в кэше.", 100)
             else:
+                LOGGER.error("step.import.failed operation=%s exit_code=%s", operation_id, exit_code)
                 stderr = process.stderr.read().strip() if process.stderr is not None else ""
                 self._fail(operation_id, worker_error or stderr or "Импорт STEP-модели завершился с ошибкой.")
         except OSError as exc:
+            LOGGER.exception("step.import.failed operation=%s", operation_id)
             self._fail(operation_id, str(exc))
         finally:
             with self._lock:
@@ -296,6 +312,26 @@ class StepImportService:
             operation = self._operations.get(operation_id)
             if operation is not None:
                 operation.update(state="failed", error=error, label="Не удалось загрузить STEP-модель.")
+
+
+def _asset_diagnostics(path: Path) -> dict[str, Any]:
+    """Read small header metadata without loading cached geometry into memory."""
+    try:
+        with path.open("rb") as stream:
+            if stream.read(8) != b"PLSTEP01":
+                return {}
+            length = int.from_bytes(stream.read(4), "little")
+            if length > 1_000_000:
+                return {}
+            header = json.loads(stream.read(length))
+        buffers = header["buffers"]
+        return {"assetBytes": path.stat().st_size, "bounds": header.get("bounds"),
+                "vertexCount": buffers["positions"]["byteLength"] // 12,
+                "triangleCount": buffers["indices"]["byteLength"] // 12,
+                "selectableFaceCount": buffers["selectableFaceIds"]["byteLength"] // 4,
+                "edgePointCount": buffers["edgePoints"]["byteLength"] // 12}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return {}
 
 
 def _write_model_asset(model: Any) -> dict[str, Any]:

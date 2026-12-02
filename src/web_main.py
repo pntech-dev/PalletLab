@@ -37,6 +37,12 @@ if __name__ == "__main__":
         raise SystemExit(main(sys.argv[2]))
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke-test":
         raise SystemExit(_smoke_test())
+    import logging
+    from palletlab.logging_setup import configure_logging, install_exception_hooks
+
+    configure_logging("app", new_session=True)
+    install_exception_hooks()
     from palletlab.desktop.web_host import run_web_application
 
     run_web_application()
+    logging.getLogger("palletlab").info("app.closed")
