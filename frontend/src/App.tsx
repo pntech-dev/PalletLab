@@ -1,3 +1,4 @@
+import { toast } from "./design/Toast";
 import { formatSupportDistances } from "./distanceFormatting";
 import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
 import {
@@ -618,6 +619,8 @@ export function App() {
     const [savedHistory, setSavedHistory] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [update, setUpdate] = useState<UpdateStatus>({ state: "idle" });
+    const manualUpdateCheck = useRef(false);
+    const previousUpdateState = useRef<UpdateStatus["state"]>("idle");
     const [updateDismissed, setUpdateDismissed] = useState(false);
     const [lastUpdateCheck, setLastUpdateCheck] = useState<string | null>(null);
     const closeUpdateModal = useCallback(async () => {
@@ -1424,6 +1427,7 @@ export function App() {
             );
             if (generation !== stepRestoreGeneration.current) return;
             if (!response.ok) {
+                toast("warning", "Не удалось восстановить STEP-модель", response.error);
                 setStepRestoreError(
                     `Не удалось восстановить STEP-модель: ${response.error ?? "файл недоступен"}`,
                 );
@@ -1431,10 +1435,12 @@ export function App() {
             }
             setStepImport(response);
         } catch {
-            if (generation === stepRestoreGeneration.current)
+            if (generation === stepRestoreGeneration.current) {
+                toast("warning", "Не удалось восстановить STEP-модель");
                 setStepRestoreError(
                     "Не удалось восстановить STEP-модель из файла проекта.",
                 );
+            }
         }
     }
 
@@ -1442,7 +1448,8 @@ export function App() {
         reportStartupStage("первый кадр 3D-вида");
     }, []);
 
-    function showViewportToolError(message: string) {
+    function showViewportToolError(message: string, silent = false) {
+        if (!silent) toast(/не удалось|ошибка/i.test(message) ? "error" : "warning", message);
         if (viewportToolErrorTimeout.current !== null) {
             window.clearTimeout(viewportToolErrorTimeout.current);
         }
@@ -1469,7 +1476,7 @@ export function App() {
         }
         if (lastNotifiedCalculationError.current === calculationError) return;
         lastNotifiedCalculationError.current = calculationError;
-        showViewportToolError(calculationError);
+        showViewportToolError(calculationError, true);
     }, [calculationError]);
 
     function applyProject(nextProject: Project, expandTopLayer = false) {
@@ -1648,6 +1655,7 @@ export function App() {
                         void restoreProjectStep(
                             initialCalculation.snapshot.project,
                         );
+                        toast("info", "Проект восстановлен", "Восстановлен последний автосохранённый проект.");
                         setRecoveryNotice(
                             "Восстановлен последний автосохранённый проект.",
                         );
@@ -1731,17 +1739,33 @@ export function App() {
     }, [project, status]);
 
     async function checkForUpdates(manual: boolean) {
+        manualUpdateCheck.current = manual;
         const api = window.pywebview?.api;
         if (!api) return;
         try {
             const result = await api.check_update(manual);
             setUpdate(result);
             if (result.lastCheckedAt) setLastUpdateCheck(result.lastCheckedAt);
-            if (manual) setUpdateDismissed(false);
+            if (manual) {
+                setUpdateDismissed(false);
+            }
         } catch {
+            if (manual) toast("error", "Не удалось проверить обновления");
             setUpdate({ state: "check_failed" });
         }
     }
+
+    useEffect(() => {
+        const previous = previousUpdateState.current;
+        if (previous !== update.state) {
+            if (previous === "checking" && manualUpdateCheck.current && update.state === "current") toast("info", "Установлена последняя доступная версия");
+            if (previous === "checking" && manualUpdateCheck.current && update.state === "check_failed") toast("error", "Не удалось проверить обновления", "Проверьте подключение к интернету и попробуйте ещё раз.");
+            if (previous === "checking" && update.state === "available") toast("info", "Доступна новая версия PalletLab");
+            if (previous === "downloading" && update.state === "ready") toast("success", "Обновление готово к установке");
+            if (previous === "downloading" && update.state === "failed") toast("error", "Не удалось скачать обновление", update.error);
+            previousUpdateState.current = update.state;
+        }
+    }, [update.state, update.error]);
 
     useEffect(() => {
         if (!status || !settings.checkUpdates) return undefined;
@@ -1779,7 +1803,8 @@ export function App() {
                 return;
             void window.pywebview?.api
                 ?.save_recovery_project(currentProject.current)
-                .catch(() => undefined);
+                .then(result => { if (!result.ok) toast("warning", "Не удалось выполнить автосохранение", "Сохраните проект вручную."); })
+                .catch(() => toast("warning", "Не удалось выполнить автосохранение", "Сохраните проект вручную."));
         }, settings.autosaveMinutes * 60_000);
         return () => window.clearInterval(timer);
     }, [
@@ -1795,8 +1820,10 @@ export function App() {
     ): Promise<boolean> {
         const api = window.pywebview?.api;
         if (!api) return false;
-        const response = await api.save_program_settings(next, solidworks);
-        if (!response.ok) return false;
+        let response;
+        try { response = await api.save_program_settings(next, solidworks); }
+        catch { toast("error", "Не удалось сохранить настройки"); return false; }
+        if (!response.ok) { toast("error", "Не удалось сохранить настройки", response.error); return false; }
         if (solidworks) {
             setSolidWorksOptions(solidworks);
             try {
@@ -1809,6 +1836,7 @@ export function App() {
             }
         }
         setSettings(next);
+        toast("success", "Настройки сохранены");
         const current = currentProject.current;
         const updated = current
             ? applyDefaultsIfUnmodified(
@@ -1845,18 +1873,21 @@ export function App() {
             );
         } catch {
             setCalculationError("Не удалось сохранить проект.");
+            toast("error", "Не удалось сохранить проект");
             if (fromStartup) throw new Error("Не удалось сохранить проект.");
             return false;
         } finally {
             setSaving(false);
         }
         if (response.ok) {
+            toast("success", "Проект сохранён");
             setSavedProject(savedVersion);
             setSavedHistory(savedHistoryVersion);
             void window.pywebview?.api?.clear_recovery_project();
             setRecoveryNotice(null);
             return true;
         } else if (!response.cancelled) {
+            toast("error", "Не удалось сохранить проект", response.error);
             setCalculationError(
                 response.error ?? "Не удалось сохранить проект.",
             );
@@ -1891,6 +1922,7 @@ export function App() {
         setRecoveryNotice(null);
         void api.clear_recovery_project();
         resetCameraPending.current = true;
+        toast("info", "Создан новый проект");
         return true;
     }
 
@@ -1917,14 +1949,18 @@ export function App() {
         } catch (error) {
             const fallback = action === "new" ? "Не удалось создать проект." : action === "open" ? "Не удалось открыть проект." : "Не удалось импортировать модель.";
             const message = error instanceof Error ? error.message : fallback;
+            if (action === "new") toast("error", "Не удалось создать проект", message);
             if (newProjectConfirmOpen) setNewProjectError(message);
             else setCalculationError(message);
         } finally { setNewProjectBusy(false); }
     }
     async function openProject(path?: string, fromStartup = false): Promise<boolean> {
         const api = window.pywebview!.api!;
-        const response = path ? await api.open_recent_project(path) : await api.open_project();
+        let response;
+        try { response = path ? await api.open_recent_project(path) : await api.open_project(); }
+        catch (error) { toast("error", "Не удалось открыть проект", error instanceof Error ? error.message : undefined); if (fromStartup) throw error; return false; }
         if (response.project) {
+            toast("success", "Проект открыт");
             void restoreProjectStep(response.project);
             projectBaseline.current = JSON.stringify(response.project);
             applyProject(response.project, true);
@@ -1943,9 +1979,11 @@ export function App() {
             void window.pywebview?.api?.clear_recovery_project();
             setRecoveryNotice(null);
             setHistoryReadErrorOpen(response.history_warning === true);
+            if (response.history_warning) toast("warning", "История изменений недоступна", "Проект открыт без истории отмены и повтора.");
             setHistoryVersion((value) => value + 1);
             return true;
         } else if (!response.cancelled) {
+            toast("error", "Не удалось открыть проект", response.error);
             setCalculationError(response.error ?? "Не удалось открыть проект.");
             if (fromStartup) throw new Error(response.error ?? "Не удалось открыть проект.");
         }
@@ -1986,6 +2024,7 @@ export function App() {
             const response = await api.choose_export_directory();
             if (response.cancelled) return;
             if (!response.ok || !response.path) {
+                toast("error", "Не удалось выбрать папку экспорта", response.error);
                 setExportDirectoryError(
                     response.error ?? "Не удалось выбрать папку экспорта.",
                 );
@@ -1993,6 +2032,7 @@ export function App() {
             }
             setExportDirectory(response.path);
         } catch (error) {
+            toast("error", "Не удалось выбрать папку экспорта", error instanceof Error ? error.message : undefined);
             setExportDirectoryError(
                 error instanceof Error
                     ? error.message
@@ -2025,6 +2065,7 @@ export function App() {
                 !options.materialLibrary.trim() ||
                 !options.materialName.trim())
         ) {
+            toast("warning", "Настройте SolidWorks перед экспортом", "Укажите шаблоны и материал в настройках.");
             setExportSetupOpen(false);
             setSettingsInitialSection("cad");
             setSettingsOpen(true);
@@ -2061,8 +2102,9 @@ export function App() {
             } else {
                 throw new Error("Сначала настройте экспорт SolidWorks.");
             }
-            if (models.cancelled) return;
+            if (models.cancelled) { toast("info", "Экспорт отменён"); return; }
             if (!models.ok || !models.output) {
+                toast("error", "Не удалось выполнить экспорт", models.error);
                 setExportResult({
                     target,
                     ok: false,
@@ -2087,6 +2129,7 @@ export function App() {
             if (includePackagingDrawing)
                 drawingJobs.push({ scope: "assembly", exportModel: true });
             if (exportCancelRequested.current) {
+                toast("warning", "Экспорт прерван", "Модели уже сохранены. Путь указан в окне результата.");
                 setExportResult({
                     target,
                     ok: false,
@@ -2111,6 +2154,7 @@ export function App() {
                     job.exportModel,
                 );
                 if (exportCancelRequested.current) {
+                    toast("warning", "Экспорт прерван", "Модели уже сохранены. Путь указан в окне результата.");
                     setExportResult({
                         target,
                         ok: false,
@@ -2119,6 +2163,7 @@ export function App() {
                     return;
                 }
                 if (drawings.cancelled || !drawings.ok) {
+                    toast("warning", "Экспорт завершён частично", "Модели сохранены, но чертежи не созданы.");
                     setExportResult({
                         target,
                         ok: false,
@@ -2128,6 +2173,7 @@ export function App() {
                 }
                 drawingsOutput = drawings.output ?? drawingsOutput;
             }
+            toast("success", `Экспорт в ${target} завершён`);
             setExportResult({
                 target,
                 ok: true,
@@ -2137,6 +2183,7 @@ export function App() {
                         : `Папка экспорта сохранена тут:\n${models.output}`,
             });
         } catch (error) {
+            toast(modelOutput ? "warning" : "error", modelOutput ? "Экспорт завершён частично" : "Не удалось выполнить экспорт", error instanceof Error ? error.message : undefined);
             setExportResult({
                 target,
                 ok: false,
@@ -2156,9 +2203,12 @@ export function App() {
     async function importStepModel(fromStartup = false): Promise<boolean> {
         const api = window.pywebview?.api;
         if (!api) return false;
-        const response = await api.import_step_model();
+        let response;
+        try { response = await api.import_step_model(); }
+        catch (error) { toast("error", "Не удалось загрузить STEP-модель", error instanceof Error ? error.message : undefined); if (fromStartup) throw error; return false; }
         if (response.cancelled) return false;
         if (!response.ok) {
+            toast("error", "Не удалось загрузить STEP-модель", response.error);
             setCalculationError(
                 response.error ?? "Не удалось импортировать STEP-модель.",
             );
@@ -2211,7 +2261,10 @@ export function App() {
     }, [stepImport]);
 
     useEffect(() => {
+        if (stepImport?.state === "cancelled") toast("info", "Загрузка STEP-модели отменена");
         if (stepImport?.state === "failed") {
+            if (stepPalletBuilt) toast("warning", "Не удалось восстановить STEP-модель", stepImport.error);
+            else toast("error", "Не удалось загрузить STEP-модель", stepImport.error);
             setCalculationError(
                 stepImport.error ?? "Не удалось импортировать STEP-модель.",
             );
@@ -2293,25 +2346,30 @@ export function App() {
                         );
                     if (cancelled) return;
                     setStepModel(prepared);
+                    if (!stepPalletBuilt) toast("success", "STEP-модель загружена", "Выберите нижнюю грань опоры.");
                     setImportGuidePhase(current => current === "armed" ? "intro" : current);
                     setStepModelGeneration((value) => value + 1);
                     setFitRequest((value) => value + 1);
                 } else {
-                    if (!cancelled)
+                    if (!cancelled) {
+                        toast("error", "Не удалось подготовить STEP-модель для просмотра", response.error);
                         setStepRestoreError(
                             response.error ??
                                 "Не удалось подготовить STEP-модель для просмотра.",
                         );
+                    }
                 }
             } catch (error) {
                 preparationWorker?.terminate();
                 preparationWorker = null;
-                if (!cancelled)
+                if (!cancelled) {
+                    toast("error", "Не удалось подготовить STEP-модель для просмотра", error instanceof Error ? error.message : undefined);
                     setStepRestoreError(
                         error instanceof Error
                             ? error.message
                             : "Не удалось подготовить STEP-модель для просмотра.",
                     );
+                }
             }
         }
         void loadPreparedModel();
@@ -2345,12 +2403,14 @@ export function App() {
                 stepImport.path &&
                 !response.placementMatrix
             ) {
+                toast("error", "Не удалось определить положение STEP-модели");
                 setCalculationError(
                     "Не удалось определить матрицу размещения STEP-модели.",
                 );
                 return;
             }
             applyCalculation(response);
+            if (!response.ok) toast("error", "Не удалось построить поддон по модели", response.error);
             if (
                 response.ok &&
                 response.snapshot &&
@@ -2392,6 +2452,7 @@ export function App() {
                 );
                 setSelectedStepFace(null);
                 setStepPalletBuilt(true);
+                toast("success", "Поддон построен по модели");
                 setImportGuidePhase(current => current === "waiting" ? "result" : current);
                 setIncludeExportModel(true);
                 setIncludePackagingDrawing(true);
@@ -2400,6 +2461,7 @@ export function App() {
                 setCalculationError(null);
             }
         } catch (error) {
+            toast("error", "Не удалось построить поддон по модели", error instanceof Error ? error.message : undefined);
             setCalculationError(
                 error instanceof Error
                     ? error.message
@@ -2449,6 +2511,7 @@ export function App() {
         setBuildingStepPallet(false);
         clearInteractionState();
         setCalculationError(null);
+        toast("info", "Параметры проекта сброшены");
     }
 
     function basePointDistance(support: {
@@ -2592,6 +2655,7 @@ export function App() {
             {},
         );
         const response = await api.delete_beams(project, selection);
+        if (!response.ok) toast("error", "Не удалось удалить брусья", response.error);
         applyCalculation(response);
         if (response.ok && response.snapshot) {
             updateHistory(project, response.snapshot.project);
@@ -2621,6 +2685,7 @@ export function App() {
             selection,
             section,
         );
+        if (!response.ok) toast("error", "Не удалось изменить сечение брусьев", response.error);
         applyCalculation(response);
         if (response.ok && response.snapshot) {
             updateHistory(project, response.snapshot.project);
@@ -2664,6 +2729,7 @@ export function App() {
             },
             distanceValue,
         );
+        if (!response.ok) toast("error", "Не удалось изменить расстояние", response.error);
         applyCalculation(response);
         if (response.ok && response.snapshot) {
             updateHistory(project, response.snapshot.project);
@@ -2744,6 +2810,7 @@ export function App() {
             selectedSlot,
             insertionGap,
         );
+        if (!response.ok) toast("error", "Не удалось добавить брус", response.error);
         applyCalculation(response);
         if (response.ok && response.snapshot) {
             updateHistory(project, response.snapshot.project);
@@ -5456,6 +5523,7 @@ export function App() {
                                                 details.slice(0, 16000),
                                             )
                                             .catch(() => undefined);
+                                        toast("error", "Не удалось отобразить 3D-модель");
                                         setViewportRenderError(true);
                                         if (stepModel) {
                                             setStepModel(null);
@@ -5885,7 +5953,8 @@ export function App() {
                                         onClick={() =>
                                             void window.pywebview?.api
                                                 ?.download_update()
-                                                .then(setUpdate)
+                                                .then(result => { setUpdate(result); if (result.state === "failed") toast("error", "Не удалось скачать обновление", result.error); })
+                                                .catch(() => toast("error", "Не удалось скачать обновление"))
                                         }
                                     >
                                         {update.state === "failed"
@@ -5910,7 +5979,8 @@ export function App() {
                                         onClick={() =>
                                             void window.pywebview?.api
                                                 ?.install_update()
-                                                .then(setUpdate)
+                                                .then(result => { setUpdate(result); if (result.error) toast("error", "Не удалось запустить установку обновления", result.error); })
+                                                .catch(() => toast("error", "Не удалось запустить установку обновления"))
                                         }
                                     >
                                         {hasUnsavedChanges

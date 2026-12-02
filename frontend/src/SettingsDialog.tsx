@@ -1,3 +1,4 @@
+import { toast } from "./design/Toast";
 import { useEffect, useRef, useState } from "react";
 import {
     Settings,
@@ -381,6 +382,7 @@ export function SettingsDialog({
                     setContactMessage(null);
                     return true;
                 }
+                toast("error", "Не удалось скопировать в буфер обмена");
                 setContactMessage({
                     ok: false,
                     text:
@@ -394,12 +396,14 @@ export function SettingsDialog({
                 setContactMessage(null);
                 return true;
             }
+            toast("error", "Не удалось скопировать в буфер обмена");
             setContactMessage({
                 ok: false,
                 text: "Не удалось скопировать в буфер обмена.",
             });
             return false;
         } catch {
+            toast("error", "Не удалось скопировать в буфер обмена");
             setContactMessage({
                 ok: false,
                 text: "Не удалось скопировать в буфер обмена.",
@@ -420,12 +424,14 @@ export function SettingsDialog({
             const result = await api?.open_contact(action, value);
             if (!result?.ok) {
                 setContactMessage(null);
+                toast("error", action === "email" ? "Не удалось открыть почтовое приложение" : "Не удалось открыть ссылку");
                 setContactOpenError(true);
             } else {
                 setContactMessage(null);
             }
         } catch {
             setContactMessage(null);
+            toast("error", action === "email" ? "Не удалось открыть почтовое приложение" : "Не удалось открыть ссылку");
             setContactOpenError(true);
         }
     }
@@ -511,15 +517,16 @@ export function SettingsDialog({
     };
     const clearStorage = async (category: "cache" | "logs") => {
         const api = window.pywebview?.api;
-        if (!api?.clear_storage) { setStorageActionError("Очистка недоступна"); return false; }
+        if (!api?.clear_storage) { setStorageActionError("Очистка недоступна"); toast("error", "Очистка недоступна"); return false; }
         setStorageBusy(true);
         setStorageActionError("");
         try {
             const result = await api.clear_storage(category);
             setStorage(result.usage);
-            if (!result.ok) setStorageActionError("Не удалось удалить некоторые файлы");
+            if (!result.ok) { setStorageActionError("Не удалось удалить некоторые файлы"); toast("warning", "Очистка завершена частично", "Не удалось удалить некоторые файлы."); }
+            else toast("success", category === "cache" ? "Кеш очищен" : "Лог-файлы очищены");
             return result.ok;
-        } catch { setStorageActionError("Не удалось выполнить очистку"); return false; }
+        } catch { setStorageActionError("Не удалось выполнить очистку"); toast("error", "Не удалось выполнить очистку"); return false; }
         finally { setStorageBusy(false); }
     };
     useEffect(() => {
