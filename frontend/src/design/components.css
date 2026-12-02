@@ -544,6 +544,10 @@ progress {
 }
 /* Animations adapted from Lucide Animated; see lucide-animated.LICENSE. */
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .app-header button:not(:disabled).is-icon-animating .header-icon--new {
+        animation: viewport-plus 600ms ease-in-out;
+        transform-origin: center;
+    }
     .app-header
         button:not(:disabled).is-icon-animating
         .header-icon--folder-open

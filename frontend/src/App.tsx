@@ -49,7 +49,7 @@ import {
 import { manualSectionForSupport } from "./manualBeamSection";
 import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
-import { StartupDialog, type RecentProject } from "./StartupDialog";
+import { SaveChangesConfirmation, StartupDialog, type RecentProject } from "./StartupDialog";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { releaseNotesFor } from "./releaseNotes";
@@ -405,6 +405,7 @@ declare global {
                     value: string,
                 ) => Promise<CommandResponse>;
                 default_project: () => Promise<object>;
+                new_project: () => Promise<{ ok: boolean }>;
                 application_settings: () => Promise<AppSettings>;
                 set_startup_window_preference: (enabled: boolean) => Promise<{ ok: boolean }>;
                 onboarding_completed: () => Promise<boolean>;
@@ -565,7 +566,11 @@ export function App() {
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
     const [guideOpen, setGuideOpen] = useState(false);
     const [startupOpen, setStartupOpen] = useState(true);
-    const [startupOpenedFromHeader, setStartupOpenedFromHeader] = useState(false);
+    const [newProjectConfirmOpen, setNewProjectConfirmOpen] = useState(false);
+    const [newProjectBusy, setNewProjectBusy] = useState(false);
+    const [newProjectError, setNewProjectError] = useState("");
+    const [pendingProjectAction, setPendingProjectAction] = useState<"new" | "open" | "import">("new");
+    const newProjectConfirmRef = useRef<HTMLElement>(null);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
     const [importGuideCompleted, setImportGuideCompleted] = useState(false);
     const [importGuidePhase, setImportGuidePhase] = useState<"off" | "armed" | "intro" | "waiting" | "result">("off");
@@ -1318,6 +1323,27 @@ export function App() {
         project !== null &&
         (JSON.stringify(project) !== savedProject ||
             currentHistory !== savedHistory);
+    const hasProjectChanges = project !== null && (Boolean(recoveryNotice) || (savedProject === null ? JSON.stringify(project) !== projectBaseline.current : hasUnsavedChanges));
+
+    useEffect(() => {
+        if (!newProjectConfirmOpen) return;
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        newProjectConfirmRef.current?.focus();
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); if (!newProjectBusy) setNewProjectConfirmOpen(false); return; }
+            if (event.key === "Tab") {
+                const controls = Array.from(newProjectConfirmRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+                const index = controls.indexOf(document.activeElement as HTMLButtonElement);
+                if (controls.length && (index < 0 || (event.shiftKey && index === 0) || (!event.shiftKey && index === controls.length - 1))) {
+                    event.preventDefault();
+                    (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
+                }
+            }
+            event.stopImmediatePropagation();
+        };
+        window.addEventListener("keydown", onKey, true);
+        return () => { window.removeEventListener("keydown", onKey, true); previous?.focus(); };
+    }, [newProjectConfirmOpen, newProjectBusy]);
     const formEditStart = useRef<Project | null>(null);
     const viewportToolErrorTimeout = useRef<number | null>(null);
     const lastNotifiedCalculationError = useRef<string | null>(null);
@@ -1801,8 +1827,8 @@ export function App() {
         return true;
     }
 
-    async function saveProject(saveAs = false) {
-        if (!project || saving) return;
+    async function saveProject(saveAs = false, fromStartup = false): Promise<boolean> {
+        if (!project || saving) return false;
         const savedVersion = JSON.stringify(project);
         const history = {
             undo: undoStack.current.map(copyProject),
@@ -1819,7 +1845,8 @@ export function App() {
             );
         } catch {
             setCalculationError("Не удалось сохранить проект.");
-            return;
+            if (fromStartup) throw new Error("Не удалось сохранить проект.");
+            return false;
         } finally {
             setSaving(false);
         }
@@ -1828,10 +1855,71 @@ export function App() {
             setSavedHistory(savedHistoryVersion);
             void window.pywebview?.api?.clear_recovery_project();
             setRecoveryNotice(null);
-        } else if (!response.cancelled)
+            return true;
+        } else if (!response.cancelled) {
             setCalculationError(
                 response.error ?? "Не удалось сохранить проект.",
             );
+            if (fromStartup) throw new Error(response.error ?? "Не удалось сохранить проект.");
+        }
+        return false;
+    }
+
+    async function createNewProject(): Promise<boolean> {
+        const api = window.pywebview!.api!;
+        const next = projectWithDefaults((await api.default_project()) as Project, settings);
+        const calculation = await api.calculate(next);
+        const initial = calculation.ok && calculation.snapshot ? calculation.snapshot.project : next;
+        if (!(await api.new_project()).ok) return false;
+        stepRestoreGeneration.current += 1;
+        setStepRestoreError(null);
+        setStepImport(null);
+        setStepModel(null);
+        setSelectedStepFace(null);
+        setStepPalletBuilt(false);
+        setBuildingStepPallet(false);
+        clearInteractionState();
+        undoStack.current = [];
+        redoStack.current = [];
+        setHistoryVersion(value => value + 1);
+        setSavedProject(null);
+        setSavedHistory(null);
+        projectBaseline.current = JSON.stringify(initial);
+        applyProject(initial, true);
+        if (calculation.ok) applyCalculation(calculation);
+        setCalculationError(null);
+        setRecoveryNotice(null);
+        void api.clear_recovery_project();
+        resetCameraPending.current = true;
+        return true;
+    }
+
+    function requestProjectAction(action: "new" | "open" | "import") {
+        if (newProjectBusy || saving) return;
+        setNewProjectError("");
+        if (hasProjectChanges) {
+            setPendingProjectAction(action);
+            setNewProjectConfirmOpen(true);
+        } else void startProjectAction(action, false);
+    }
+
+    async function startProjectAction(action: "new" | "open" | "import", saveFirst: boolean) {
+        if (newProjectBusy) return;
+        setNewProjectBusy(true);
+        setNewProjectError("");
+        try {
+            if (saveFirst && !await saveProject(false, true)) return;
+            if (action === "new") {
+                if (!await createNewProject()) throw new Error("Не удалось создать проект.");
+            } else if (action === "open") await openProject(undefined, true);
+            else await importStepModel(true);
+            setNewProjectConfirmOpen(false);
+        } catch (error) {
+            const fallback = action === "new" ? "Не удалось создать проект." : action === "open" ? "Не удалось открыть проект." : "Не удалось импортировать модель.";
+            const message = error instanceof Error ? error.message : fallback;
+            if (newProjectConfirmOpen) setNewProjectError(message);
+            else setCalculationError(message);
+        } finally { setNewProjectBusy(false); }
     }
     async function openProject(path?: string, fromStartup = false): Promise<boolean> {
         const api = window.pywebview!.api!;
@@ -2772,6 +2860,7 @@ export function App() {
         const handleKeyboardShortcut = (event: KeyboardEvent) => {
             if (
                 settingsOpen ||
+                newProjectConfirmOpen ||
                 exportSetupOpen ||
                 resetOpen ||
                 viewportRenderError
@@ -2879,10 +2968,10 @@ export function App() {
             }
             const tool = (id: string) => { const item = toolbarItems.find(entry => entry.id === id); if (item && !item.disabled) item.onClick(); };
             switch (command.id) {
-                case "open": if (status) void openProject(); break;
+                case "open": if (status) requestProjectAction("open"); break;
                 case "save": if (project && !saving && hasUnsavedChanges) void saveProject(); break;
                 case "saveAs": if (project && !saving) void saveProject(true); break;
-                case "import": if (status && !stepImportPhase(stepImport?.state, stepModel !== null, stepRestoreError !== null)) void importStepModel(); break;
+                case "import": if (status && !stepImportPhase(stepImport?.state, stepModel !== null, stepRestoreError !== null)) requestProjectAction("import"); break;
                 case "export": if (project && !exporting) openExportSetup(); break;
                 case "settings": if (status) { setSettingsInitialSection("general"); setSettingsOpen(true); } break;
                 case "reset": if (project) setResetOpen(true); break;
@@ -4250,7 +4339,7 @@ export function App() {
         <TooltipProvider delay={350}>
             <main className="app-shell">
                 <header className="app-header">
-                    <button className="app-brand-button" type="button" aria-label="Открыть стартовое окно" disabled={!status || !project} onClick={() => { setStartupOpenedFromHeader(true); setStartupOpen(true); }}>
+                    <button className="app-brand-button" type="button" aria-label="Открыть стартовое окно" disabled={!status || !project} onClick={() => setStartupOpen(true)}>
                         <img className="app-brand" src={logo} alt="Pallet Lab" />
                     </button>
                     <nav
@@ -4258,11 +4347,14 @@ export function App() {
                         data-guide="project-actions"
                         aria-label="Действия с проектом"
                     >
+                        <Tooltip content="Создать новый проект поддона">
+                            <Button variant="ghost" disabled={!status || !project || newProjectBusy || saving} onClick={() => requestProjectAction("new")}><Plus className="header-icon header-icon--new" size={16} aria-hidden="true" /> Новый проект</Button>
+                        </Tooltip>
                         <Tooltip content="Открыть сохранённый проект поддона" shortcut={shortcutHint("open")}>
                             <Button
                                 variant="ghost"
-                                onClick={() => void openProject()}
-                                disabled={!status}
+                                onClick={() => requestProjectAction("open")}
+                                disabled={!status || newProjectBusy || saving}
                             >
                                 <FolderOpen
                                     className="header-icon header-icon--folder-open"
@@ -4309,10 +4401,10 @@ export function App() {
                         <Tooltip content="Загрузить 3D-модель изделия в формате STEP для создания поддона" shortcut={shortcutHint("import")}>
                             <Button
                                 variant="ghost"
-                                onClick={() => void importStepModel()}
+                                onClick={() => requestProjectAction("import")}
                                 data-guide="import"
                                 disabled={
-                                    !status ||
+                                    !status || newProjectBusy || saving ||
                                     stepImportPhase(
                                         stepImport?.state,
                                         stepModel !== null,
@@ -4328,10 +4420,6 @@ export function App() {
                                 Импорт модели…
                             </Button>
                         </Tooltip>
-                        <span
-                            className="app-header-separator"
-                            aria-hidden="true"
-                        />
                         <Tooltip content="Настроить и выполнить экспорт поддона и чертежей" shortcut={shortcutHint("export")}>
                             <Button
                                 variant="ghost"
@@ -5692,13 +5780,14 @@ export function App() {
                     }} />
                 ) : null}
                 {startupOpen && status && project && !updateModalVisible && !whatsNewOpen ? (
-                    <StartupDialog hasRecovery={Boolean(recoveryNotice)} openedFromHeader={startupOpenedFromHeader} hasUnsavedChanges={hasUnsavedChanges} showStartupWindow={settings.showStartupWindow} onStartupWindowChange={async (enabled) => {
+                    <StartupDialog hasRecovery={Boolean(recoveryNotice)} hasUnsavedChanges={hasProjectChanges} onSave={() => saveProject(false, true)} onNew={createNewProject} showStartupWindow={settings.showStartupWindow} onStartupWindowChange={async (enabled) => {
                         const result = await window.pywebview!.api!.set_startup_window_preference(enabled);
                         if (!result.ok) return false;
                         setSettings(current => ({ ...current, showStartupWindow: enabled }));
                         return true;
                     }} onContinue={() => setStartupOpen(false)} onOpen={(path) => openProject(path, true)} onImport={() => importStepModel(true)} />
                 ) : null}
+                {newProjectConfirmOpen && createPortal(<SaveChangesConfirmation ref={newProjectConfirmRef} busy={newProjectBusy} error={newProjectError} onCancel={() => setNewProjectConfirmOpen(false)} onDiscard={() => void startProjectAction(pendingProjectAction, false)} onSave={() => void startProjectAction(pendingProjectAction, true)} />, document.body)}
                 {updateModalVisible ? (
                     <div className="modal-backdrop">
                         <section

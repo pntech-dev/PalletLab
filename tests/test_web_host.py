@@ -509,6 +509,19 @@ def test_recent_projects_preserve_order_and_remove_only_list_entries(tmp_path) -
     assert first.read_text(encoding="utf-8") == "first"
 
 
+def test_new_project_does_not_save_over_previous_project(tmp_path, monkeypatch) -> None:
+    api = WebApplicationApi()
+    api._settings = _WebSettings(tmp_path / "settings.json")
+    old_path = tmp_path / "old.palletlab.json"
+    new_path = tmp_path / "new.palletlab.json"
+    api._project_path = str(old_path)
+    monkeypatch.setattr(api, "_choose_file", lambda _mode: str(new_path))
+    assert api.new_project()["ok"]
+    assert api.save_project(api.default_project())["ok"]
+    assert new_path.is_file()
+    assert not old_path.exists()
+
+
 def test_recent_project_open_requires_recorded_path_and_keeps_current_on_error(tmp_path, monkeypatch) -> None:
     api = WebApplicationApi()
     api._settings = _WebSettings(tmp_path / "settings.json")

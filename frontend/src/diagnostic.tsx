@@ -30,6 +30,7 @@ const api = {
         snapshotVersion: 1,
     }),
     default_project: async () => fixture.project,
+    new_project: async () => ({ ok: true }),
     application_settings: async () => ({
         ...DEFAULT_SETTINGS,
         autosaveEnabled: false,

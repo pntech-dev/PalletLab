@@ -213,6 +213,10 @@ class WebApplicationApi:
         """Provide the temporary frontend with a valid starting project."""
         return ApplicationService().default_project()
 
+    def new_project(self) -> dict[str, bool]:
+        self._project_path = None
+        return {"ok": True}
+
     def materials(self) -> list[dict[str, str]]:
         return ApplicationService().materials()
 
