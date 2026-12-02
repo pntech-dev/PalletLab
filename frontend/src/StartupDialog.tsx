@@ -50,6 +50,7 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
     const [loadError, setLoadError] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [busy, setBusy] = useState(false);
+    const [preferenceChecked, setPreferenceChecked] = useState(showStartupWindow);
     const busyRef = useRef(false);
     const dialog = useRef<HTMLElement>(null);
     const projectsRef = useRef<HTMLDivElement>(null);
@@ -60,6 +61,8 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
     pendingRef.current = pendingAction;
     const closeRef = useRef(onContinue);
     closeRef.current = onContinue;
+
+    useEffect(() => { setPreferenceChecked(showStartupWindow); }, [showStartupWindow]);
 
     useLayoutEffect(() => {
         if (!projects?.length) return;
@@ -187,11 +190,12 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
     async function changePreference(enabled: boolean) {
         if (busyRef.current) return;
         busyRef.current = true;
+        setPreferenceChecked(enabled);
         setBusy(true);
         try {
             if (!await onStartupWindowChange(enabled)) throw new Error();
             setError("");
-        } catch { setError("Не удалось сохранить настройку стартового окна."); }
+        } catch { setPreferenceChecked(showStartupWindow); setError("Не удалось сохранить настройку стартового окна."); }
         finally { busyRef.current = false; setBusy(false); }
     }
 
@@ -205,7 +209,7 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
                     <Button variant="secondary" disabled={busy} onClick={() => requestAction(() => onOpen(), "Не удалось открыть проект.")}><FolderOpen size={16} aria-hidden="true" /> Открыть проект</Button>
                     <Button variant="secondary" disabled={busy} onClick={() => requestAction(onImport, "Не удалось импортировать модель.")}><FolderInput size={16} aria-hidden="true" /> Импорт модели</Button>
                 </div>
-                <label className="startup-preference"><Checkbox checked={showStartupWindow} disabled={busy} onChange={event => void changePreference(event.target.checked)} /><span>Показывать это окно при запуске</span></label>
+                <label className="startup-preference"><Checkbox checked={preferenceChecked} disabled={busy} onChange={event => void changePreference(event.target.checked)} /><span>Показывать это окно при запуске</span></label>
             </div>
             <div className="startup-recent">
                 <header className="startup-recent-header"><div><h2>Недавние проекты</h2><p>Вернитесь к работе над вашими проектами</p></div><Button variant="ghost" aria-label="Закрыть" disabled={busy} onClick={onContinue}><X size={16} aria-hidden="true" /></Button></header>

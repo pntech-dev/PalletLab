@@ -16,3 +16,22 @@ export function remainingImportFeedback(
 ): number {
     return Math.max(0, 400 - (now - startedAt));
 }
+
+/** A selected STEP starts a separate project; cancelling selection preserves the current one. */
+export async function startStepImportInNewProject<T extends { ok: boolean; cancelled?: boolean; operationId?: string }>(
+    startImport: () => Promise<T>,
+    createProject: () => Promise<boolean>,
+    cancelImport: (operationId: string) => Promise<unknown>,
+): Promise<T> {
+    const response = await startImport();
+    if (!response.ok || response.cancelled) return response;
+    try {
+        if (!await createProject()) throw new Error("Не удалось создать проект для импортированной модели.");
+    } catch (error) {
+        if (response.operationId) {
+            try { await cancelImport(response.operationId); } catch { /* Preserve the original failure. */ }
+        }
+        throw error;
+    }
+    return response;
+}

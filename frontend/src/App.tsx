@@ -35,7 +35,7 @@ import {
     palletMargins,
     type MarginIndex,
 } from "./palletMargins";
-import { remainingImportFeedback, stepImportPhase } from "./stepImportUi";
+import { remainingImportFeedback, startStepImportInNewProject, stepImportPhase } from "./stepImportUi";
 import { updateGridReferences } from "./layerGrid";
 import {
     computeViewportToolbarLayout,
@@ -1951,7 +1951,7 @@ export function App() {
         return false;
     }
 
-    async function createNewProject(): Promise<boolean> {
+    async function createNewProject(silent = false): Promise<boolean> {
         const api = window.pywebview!.api!;
         const next = projectWithDefaults((await api.default_project()) as Project, settings);
         const calculation = await api.calculate(next);
@@ -1977,7 +1977,7 @@ export function App() {
         setRecoveryNotice(null);
         void api.clear_recovery_project();
         resetCameraPending.current = true;
-        toast("info", "Создан новый проект");
+        if (!silent) toast("info", "Создан новый проект");
         return true;
     }
 
@@ -2259,7 +2259,13 @@ export function App() {
         const api = window.pywebview?.api;
         if (!api) return false;
         let response;
-        try { response = await api.import_step_model(); }
+        try {
+            response = await startStepImportInNewProject(
+                () => api.import_step_model(),
+                () => createNewProject(true),
+                (operationId) => api.cancel_step_import(operationId),
+            );
+        }
         catch (error) { toast("error", "Не удалось загрузить STEP-модель", error instanceof Error ? error.message : undefined); if (fromStartup) throw error; return false; }
         if (response.cancelled) return false;
         if (!response.ok) {
@@ -2274,10 +2280,6 @@ export function App() {
         stepImportStartedAt.current = performance.now();
         stepRestoreGeneration.current += 1;
         setStepRestoreError(null);
-        if (project?.step_model) {
-            const { step_model: _previousModel, ...withoutModel } = project;
-            updateProject(withoutModel);
-        }
         setStepModel(null);
         setSelectedStepFace(null);
         setStepPalletBuilt(false);

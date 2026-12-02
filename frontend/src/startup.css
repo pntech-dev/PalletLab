@@ -19,6 +19,9 @@
 .startup-actions { display: grid; gap: var(--space-2); }
 .startup-actions button { width: 100%; }
 .startup-preference { display: flex; align-items: center; gap: var(--space-2); color: var(--color-neutral-700); font-size: 14px; font-weight: 500; line-height: var(--line-height-ui); white-space: nowrap; }
+.startup-preference .ui-checkbox input:disabled + .ui-checkbox-box { border-color: var(--color-neutral-500); }
+.startup-preference .ui-checkbox input:disabled:checked + .ui-checkbox-box { border-color: var(--accent); }
+.startup-preference .ui-checkbox input:disabled + .ui-checkbox-box::before { background: var(--accent); }
 .startup-recent { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; padding: var(--space-4); background: var(--color-neutral-50); }
 .startup-recent-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
 .startup-recent-header h2 { margin: 0; color: var(--color-neutral-700); font-size: 16px; font-weight: 600; line-height: var(--line-height-ui); }
