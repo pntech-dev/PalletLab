@@ -42,7 +42,9 @@ import {
 } from "lucide-react";
 import { ViewportTip } from "./design/ViewportTip";
 import { placeViewportHint, type Rect } from "./viewportHintPlacement";
+import { isRightSelectionClick, type RightPointerStart } from "./viewportSelection";
 import { betweenFaces, referenceFaceFromNormal } from "./manualBeamBetween";
+import { manualBeamBaseCenter } from "./manualBeamPreview";
 import { reflectSceneBounds, reflectScenePoint } from "./viewportCoordinates";
 import { applyCameraPreset, classifyCameraView, type CameraPreset } from "./viewportCamera";
 export type { StepModelGeometry as StepModelSnapshot } from "./stepModelGeometry";
@@ -812,6 +814,7 @@ export default function PalletViewport({
     beamSelectionEnabled: boolean;
 }) {
     const viewportElement = useRef<HTMLDivElement>(null);
+    const rightPointer = useRef<RightPointerStart | null>(null);
     const [navigationButtons, setNavigationButtons] = useState(0);
     const hintElement = useRef<HTMLDivElement>(null);
     const hintCardElement = useRef<HTMLDivElement>(null);
@@ -1373,7 +1376,7 @@ export default function PalletViewport({
                 first.beam.center[2] + first.beam.size[2] / 2,
                 second.beam.center[2] + second.beam.size[2] / 2,
             ) / 1000;
-        let lateral = alongX ? first.point[0] : first.point[2];
+        let lateral = manualBeamBaseCenter(manualDistance, manualSection.width) / 1000;
         if (manualBetweenMode && manualReference && manualSecondReference) {
             const placement = betweenFaces(
                 manualReference,
@@ -1458,12 +1461,19 @@ export default function PalletViewport({
             }
             onPointerDown={(event) => {
                 updateViewportPointer(event);
-                if (stepFaceSelectionEnabled) {
+                if (event.button === 2) {
+                    rightPointer.current = { x: event.clientX, y: event.clientY, moved: false };
+                }
+                if (event.button === 0 && stepFaceSelectionEnabled) {
                     pointerDown.current = [event.clientX, event.clientY];
                 }
             }}
             onPointerEnter={updateViewportPointer}
-            onPointerMove={updateViewportPointer}
+            onPointerMove={(event) => {
+                updateViewportPointer(event);
+                const start = rightPointer.current;
+                if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) start.moved = true;
+            }}
             onPointerLeave={(event) => {
                 if (!pointerInViewport.current) return;
                 if (
@@ -1477,14 +1487,12 @@ export default function PalletViewport({
                 pointerInViewport.current = false;
                 wakeHintRef.current?.();
             }}
-            onContextMenu={
-                onUndoToolSelection
-                    ? (event) => {
-                          event.preventDefault();
-                          onUndoToolSelection();
-                      }
-                    : undefined
-            }
+            onContextMenu={(event) => {
+                event.preventDefault();
+                const start = rightPointer.current;
+                rightPointer.current = null;
+                if (isRightSelectionClick(start, event.clientX, event.clientY)) onUndoToolSelection?.();
+            }}
             onClick={
                 stepFaceSelectionEnabled
                     ? (event) => {
@@ -1876,7 +1884,7 @@ export default function PalletViewport({
                                       />
                                   ) : null}
                                   {isSelected && dimensionHud ? (
-                                      <Html position={middle} center>
+                                      <Html position={middle} style={{ transform: "translate3d(-50%, -32px, 0)" }}>
                                           {dimensionHud}
                                       </Html>
                                   ) : null}
@@ -1891,13 +1899,13 @@ export default function PalletViewport({
                             (manualSupports[0].point[1] + manualSupports[1].point[1]) / 2 + 0.24,
                             (manualSupports[0].point[2] + manualSupports[1].point[2]) / 2,
                         ]}
-                        center
+                        style={{ transform: "translate3d(-50%, -32px, 0)" }}
                     >
                         {manualHud}
                     </Html>
                 ) : null}
                 {showDetails && sectionHud && sectionHudAnchor ? (
-                    <Html position={sectionHudAnchor} center>
+                    <Html position={sectionHudAnchor} style={{ transform: "translate3d(-50%, -32px, 0)" }}>
                         {sectionHud}
                     </Html>
                 ) : null}

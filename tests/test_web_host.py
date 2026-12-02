@@ -76,6 +76,19 @@ def test_beam_edit_logs_selection_and_section_without_project(monkeypatch, caplo
     assert "project-content" not in caplog.text
 
 
+def test_section_preview_matches_commit_without_changing_project_or_logging_edit(caplog) -> None:
+    api = WebApplicationApi()
+    project = api.default_project()
+    original = json.dumps(project, sort_keys=True)
+    with caplog.at_level("INFO", logger="palletlab.operations"):
+        preview = api.preview_beam_sections(project, {"length": [1]}, {"height": 100, "width": 75})
+    assert preview["ok"], preview
+    assert json.dumps(project, sort_keys=True) == original
+    assert "beam.change_section" not in caplog.text
+    applied = api.change_beam_sections(project, {"length": [1]}, {"height": 100, "width": 75})
+    assert preview["snapshot"]["pallet"] == applied["snapshot"]["pallet"]
+
+
 def test_restore_step_uses_import_service_and_reports_missing_path(monkeypatch, tmp_path) -> None:
     api = WebApplicationApi()
     source = str(tmp_path / "model.step")

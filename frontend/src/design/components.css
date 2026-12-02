@@ -2193,16 +2193,104 @@ fieldset {
     backdrop-filter: blur(2.5px);
 }
 .manual-hud:not(.scene-settings-panel) {
+    --hud-motion-ease: linear(0, 0.0543, 0.1756, 0.3201, 0.4626, 0.59, 0.697, 0.7828, 0.8491, 0.8987, 0.9346, 0.9598, 0.977, 0.9883, 1);
+    --hud-motion-duration: 260ms;
     width: 256px;
     min-width: 0;
     max-width: min(256px, calc(100vw - 32px));
     padding: var(--space-2);
-    gap: var(--space-4);
+    gap: 0;
     border: 0;
     border-radius: var(--radius-control);
 }
 .hud-title {
     font-size: var(--font-size-heading);
+}
+.manual-hud .hud-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+.manual-hud button.hud-header:hover:not(:disabled),
+.manual-hud button.hud-header:active:not(:disabled) {
+    background: transparent;
+    transform: none;
+}
+.manual-hud .hud-collapse {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: var(--radius-control);
+    color: var(--color-white);
+    background: transparent;
+}
+.manual-hud .hud-collapse:hover {
+    background: var(--color-neutral-500);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .manual-hud .hud-header:active .hud-collapse {
+        transform: scale(0.97);
+    }
+}
+.manual-hud .hud-header:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+.hud-collapse-icon {
+    transition: transform var(--hud-motion-duration) var(--hud-motion-ease);
+}
+.manual-hud[data-collapsed="true"] .hud-collapse-icon {
+    transform: rotate(180deg);
+}
+.hud-reveal {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--hud-motion-duration) var(--hud-motion-ease);
+}
+.hud-reveal-clip {
+    min-height: 0;
+    overflow: hidden;
+}
+.hud-reveal-content {
+    display: grid;
+    gap: var(--space-4);
+    padding-top: var(--space-4);
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 160ms var(--hud-motion-ease), transform var(--hud-motion-duration) var(--hud-motion-ease);
+}
+.manual-hud[data-collapsed="true"] {
+    --hud-motion-duration: 180ms;
+}
+.manual-hud[data-collapsed="true"] .hud-reveal {
+    grid-template-rows: 0fr;
+}
+.manual-hud[data-collapsed="true"] .hud-reveal-content {
+    opacity: 0;
+    transform: translateY(-4px);
+    transition-duration: 110ms, var(--hud-motion-duration);
+}
+@media (prefers-reduced-motion: reduce) {
+    .manual-hud .hud-collapse-icon,
+    .manual-hud .hud-reveal,
+    .manual-hud .hud-reveal-content {
+        transition: none;
+    }
+    .manual-hud[data-collapsed="true"] .hud-reveal-content {
+        transform: none;
+    }
 }
 .hud-content {
     display: grid;
@@ -2212,6 +2300,93 @@ fieldset {
 .hud-content label {
     color: var(--color-neutral-200);
     font-size: var(--font-size-caption);
+}
+.beam-modes {
+    display: grid;
+    gap: var(--space-2);
+}
+.beam-modes-heading {
+    display: grid;
+    gap: 2px;
+    color: var(--color-neutral-300);
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-ui);
+}
+.beam-modes-current {
+    color: var(--color-white);
+    font-size: var(--font-size-body);
+    font-weight: 500;
+}
+.beam-modes-list {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: var(--space-1);
+}
+.beam-mode-tooltip {
+    display: block;
+    min-width: 0;
+}
+.manual-hud .beam-mode-option {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: 40px;
+    border: 1px solid rgb(255 255 255 / 18%);
+    border-radius: var(--radius-control);
+    color: var(--color-neutral-200);
+    background: rgb(255 255 255 / 7%);
+    cursor: pointer;
+    transition: color 160ms var(--hud-motion-ease), background-color 160ms var(--hud-motion-ease),
+        border-color 160ms var(--hud-motion-ease);
+}
+.manual-hud .beam-mode-option[data-active="true"] {
+    color: var(--color-white);
+    background: var(--accent);
+    border-color: var(--accent);
+}
+.manual-hud .beam-mode-option:has(input:focus-visible) {
+    outline: 2px solid var(--color-blue-400);
+    outline-offset: 2px;
+}
+.manual-hud .beam-mode-option input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    clip-path: inset(50%);
+    overflow: hidden;
+}
+.beam-mode-icon {
+    display: block;
+    flex: none;
+    overflow: visible;
+}
+.beam-mode-motion {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 230ms var(--hud-motion-ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .manual-hud .beam-mode-option:active { transform: scale(0.97); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .beam-mode-option:hover:not([data-active="true"]) {
+        color: var(--color-white);
+        background: rgb(255 255 255 / 15%);
+        border-color: rgb(255 255 255 / 35%);
+    }
+    .beam-mode-option:hover .beam-mode-motion--forward { transform: translateX(2px); }
+    .beam-mode-option:hover .beam-mode-motion--in-left { transform: translateX(1.5px); }
+    .beam-mode-option:hover .beam-mode-motion--in-right { transform: translateX(-1.5px); }
+    .beam-mode-option:hover .beam-mode-motion--support { transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .beam-mode-option, .beam-mode-motion { transition: none; }
 }
 .hud-content
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
@@ -2797,6 +2972,17 @@ input.ui-slider:disabled {
     color: var(--color-slate-300);
     background: transparent;
     cursor: not-allowed;
+}
+.manual-hud .support-layer-scope .ui-segmented {
+    border-color: rgb(255 255 255 / 18%);
+    background: rgb(0 0 0 / 16%);
+}
+.manual-hud .support-layer-scope .ui-segmented-option:not([data-active="true"]) span {
+    color: var(--color-neutral-200);
+}
+.manual-hud .support-layer-scope .ui-segmented-option:hover input:not(:disabled):not(:checked) + span {
+    color: var(--color-white);
+    background: rgb(255 255 255 / 10%);
 }
 @media (prefers-reduced-motion: reduce) {
     .ui-segmented,

@@ -18,9 +18,10 @@ from uuid import uuid4
 import numpy as np
 
 from palletlab.importers.step_import_protocol import consume_messages
-from palletlab.core.calculator import calculate_direction
-from palletlab.core.models import BeamSection, LayerInput
+from palletlab.core.calculator import calculate_direction, direction_for_envelope
+from palletlab.core.models import BeamSection, InsertionSlot, LayerInput
 from palletlab.core.persistence import ProjectPersistenceError, project_from_dict
+from palletlab.core.project_state import beam_layer_ids
 from palletlab.core.validation import CalculationError
 from palletlab.step_performance import StepPerformanceTrace, geometry_footprint, write_step_performance
 
@@ -51,6 +52,11 @@ class StepImportService:
         if not path.is_file():
             return {"ok": False, "error": f"Файл не найден: {path}"}
 
+        try:
+            source_stat = path.stat()
+        except OSError:
+            return {"ok": False, "error": "Не удалось прочитать STEP-модель."}
+
         operation_id = uuid4().hex
         cached_asset = _cached_web_asset(path)
         with self._lock:
@@ -61,6 +67,8 @@ class StepImportService:
                 "progress": 100 if cached_asset is not None else 0,
                 "label": "STEP-модель загружена из web-кэша." if cached_asset is not None else "Запускаем импорт STEP-модели…",
                 "path": str(path),
+                "sourceSize": source_stat.st_size,
+                "sourceModifiedNs": source_stat.st_mtime_ns,
             }
         if cached_asset is not None:
             LOGGER.info("step.import.cached operation=%s asset=%s", operation_id, json.dumps(_asset_diagnostics(cached_asset)))
@@ -215,6 +223,124 @@ class StepImportService:
             LOGGER.warning("step.build.failed operation=%s type=%s", operation_id, type(exc).__name__)
             trace.checkpoint("failed", error=str(exc))
             write_step_performance("build-pallet", trace.report())
+            return {"ok": False, "error": str(exc)}
+
+    def add_beams_under_support(
+        self, operation_id: object, project: object, face_index: object, layer_ids: object,
+    ) -> dict[str, Any]:
+        """Insert same-section layer beams at a selected equipment support, atomically."""
+        if (not isinstance(face_index, int) or isinstance(face_index, bool) or face_index < 0
+                or not isinstance(layer_ids, list) or not layer_ids
+                or any(not isinstance(item, str) or not item for item in layer_ids)
+                or len(set(layer_ids)) != len(layer_ids)):
+            return {"ok": False, "error": "Выберите опору и доступные слои поддона."}
+        status = self.status(operation_id)
+        if not status.get("ok") or status.get("state") != "completed":
+            return {"ok": False, "error": "STEP-модель ещё не подготовлена."}
+        try:
+            from palletlab.application.service import ApplicationService, _locked_layer_content, _locked_layer_geometry
+            from palletlab.application.snapshots import project_snapshot
+            from palletlab.importers.step_model import load_cached_step_model
+
+            state = project_from_dict(project)
+            placement = state.step_model
+            if not placement or not placement.get("placement_matrix"):
+                raise ValueError("Постройте поддон по STEP-модели перед выбором опоры.")
+            if Path(str(placement["source"])).resolve() != Path(str(status["path"])).resolve():
+                raise ValueError("Выбранная модель не соответствует проекту.")
+            source_stat = Path(str(status["path"])).stat()
+            if ("sourceSize" in status and (source_stat.st_size != status["sourceSize"]
+                    or source_stat.st_mtime_ns != status["sourceModifiedNs"])):
+                raise ValueError("STEP-модель изменилась после загрузки. Откройте её заново.")
+            selected = [layer for layer in state.layers if layer.layer_id in layer_ids]
+            if len(selected) != len(layer_ids):
+                raise ValueError("Один из выбранных слоёв больше не существует.")
+            unavailable = [layer.layer_id for layer in selected
+                           if layer.layer_id in state.locked_layer_ids or layer.layer_id in state.hidden_layer_ids]
+            if unavailable:
+                raise ValueError("Слой недоступен (заблокирован или скрыт): " + ", ".join(unavailable))
+            model = load_cached_step_model(str(status["path"]))
+            if model is None:
+                raise ValueError("Кэш модели недоступен. Повторно откройте STEP-модель.")
+            if face_index >= len(model.faces):
+                raise ValueError("Выбранная грань опоры недоступна.")
+            face = model.faces[face_index]
+            if face.point is None or face.normal is None:
+                raise ValueError("Выберите плоскую нижнюю грань опоры оборудования.")
+            matrix = np.asarray(placement["placement_matrix"], dtype=float)
+            local = matrix[:3, :3] @ face.point + matrix[:3, 3]
+            normal = matrix[:3, :3] @ face.normal
+            bearing_height = float(placement.get("bearing_height", 210))
+            normal_length = float(np.linalg.norm(normal))
+            if (normal_length < 1e-12 or abs(float(normal[2])) < 0.99 * normal_length
+                    or abs(float(local[2]) - bearing_height) > max(model.plane_tolerance, 1e-5)):
+                raise ValueError("Выберите нижнюю грань опоры, лежащую на поддоне.")
+            starts = placement["starts"]
+            margins = state.pallet_margins
+            if margins is None:
+                length = next((layer.direction for layer in state.layers if layer.axis == "length"), state.length_input)
+                width = next((layer.direction for layer in state.layers if layer.axis == "width"), state.width_input)
+                if length is None or width is None:
+                    raise ValueError("Не удалось определить отступы поддона.")
+                margins = (length.margin_start, length.margin_end, width.margin_start, width.margin_end)
+            local[0] += margins[0] - starts[0]
+            local[1] += margins[2] - starts[1]
+
+            controller, errors = ApplicationService._controller_for(state)
+            if controller.recalculate_from_state(show_error=False) is None:
+                raise ValueError(errors[-1] if errors else "Не удалось рассчитать поддон.")
+            locked_content = _locked_layer_content(state)
+            locked_geometry = _locked_layer_geometry(state)
+            already_covered = []
+            added_layers = []
+            for layer in selected:
+                result = state.result
+                if result is None:
+                    raise ValueError("Не удалось рассчитать поддон.")
+                envelope = result.length_result if layer.axis == "length" else result.width_result
+                direction = calculate_direction(direction_for_envelope(layer.direction, envelope.raw_pallet_size))
+                center = float(local[0 if layer.axis == "length" else 1])
+                along = float(local[1 if layer.axis == "length" else 0])
+                physical_layers = beam_layer_ids(state.layers, state.manual_beams)
+                layer_beams = [beam for beam in result.beams_3d
+                               if physical_layers.get(beam.layer_id) == layer.layer_id]
+                expected_orientation = "width" if layer.axis == "length" else "length"
+                if any(
+                    beam.orientation == expected_orientation
+                    and abs(center - (beam.x if layer.axis == "length" else beam.y)) < 1e-5
+                    and abs(along - (beam.y if layer.axis == "length" else beam.x))
+                    <= (beam.size_y if layer.axis == "length" else beam.size_x) / 2 + 1e-7
+                    for beam in layer_beams
+                ):
+                    already_covered.append(layer.layer_id)
+                    continue
+                index = next((i for i in range(len(direction.gaps))
+                              if direction.beam_centers[i] <= center <= direction.beam_centers[i + 1]), None)
+                if index is None:
+                    raise ValueError(f"На слое {layer.layer_id} опора находится вне области вставки.")
+                gap = center - direction.beam_centers[index] - direction.beam_width
+                maximum = direction.gaps[index] - direction.beam_width
+                if gap < -1e-7 or gap > maximum + 1e-7:
+                    raise ValueError(f"На слое {layer.layer_id} под опорой нет места для бруса.")
+                # Individual section overrides can be wider than the layer default.
+                for beam in layer_beams:
+                    position, width = (beam.x, beam.size_x) if layer.axis == "length" else (beam.y, beam.size_y)
+                    if abs(center - position) < (direction.beam_width + width) / 2 - 1e-7:
+                        raise ValueError(f"На слое {layer.layer_id} брус пересечёт существующий брус.")
+                slot = InsertionSlot(layer.axis, index, max(0.0, maximum), max(0.0, gap), layer.layer_id)
+                if not controller.begin_insertion(slot) or controller.confirm_insertion(max(0.0, gap)) is None:
+                    raise ValueError(errors[-1] if errors else f"Не удалось добавить брус на слое {layer.layer_id}.")
+                if controller.recalculate_from_state(show_error=False) is None:
+                    raise ValueError(errors[-1] if errors else "Не удалось пересчитать поддон.")
+                added_layers.append(layer.layer_id)
+            if not added_layers:
+                raise ValueError("На выбранных слоях брусья уже находятся под этой опорой.")
+            if _locked_layer_content(state) != locked_content or _locked_layer_geometry(state) != locked_geometry:
+                raise ValueError("Операция изменяет заблокированный слой. Сначала разблокируйте его.")
+            return {"ok": True, "snapshot": project_snapshot(state), "addedLayers": added_layers,
+                    "alreadyCoveredLayers": already_covered}
+        except (CalculationError, ProjectPersistenceError, RuntimeError, ValueError, OSError, KeyError) as exc:
+            LOGGER.warning("step.add_under_support.failed operation=%s face=%s reason=%s", operation_id, face_index, exc)
             return {"ok": False, "error": str(exc)}
 
     def _run(self, operation_id: str, path: Path) -> None:

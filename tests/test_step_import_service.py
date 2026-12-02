@@ -1,5 +1,7 @@
 import json
+from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -84,6 +86,114 @@ def test_step_import_status_and_cancel_reject_unknown_operation_ids():
         "ok": False,
         "error": "Импорт STEP-модели не найден.",
     }
+
+
+def _support_placement_fixture(tmp_path, monkeypatch):
+    from palletlab.application.service import ApplicationService
+    source = tmp_path / "model.step"
+    source.write_text("STEP", encoding="utf-8")
+    project = ApplicationService().default_project()
+    project["step_model"] = {
+        "source": str(source), "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        "starts": [100, 100], "bearing_height": 210,
+        "placement_matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    }
+    face = SimpleNamespace(point=np.array([500., 500., 210.]), normal=np.array([0., 0., 1.]))
+    model = SimpleNamespace(faces=[face], plane_tolerance=1e-6)
+    monkeypatch.setattr("palletlab.importers.step_model.load_cached_step_model", lambda _path: model)
+    service = StepImportService()
+    service._operations["operation"] = {"ok": True, "state": "completed", "path": str(source)}
+    return service, project, model
+
+
+def test_add_under_support_places_beams_on_each_layer(tmp_path, monkeypatch):
+    service, project, _model = _support_placement_fixture(tmp_path, monkeypatch)
+    layers = [layer["id"] for layer in project["pallet"]["layers"]]
+    response = service.add_beams_under_support("operation", project, 0, layers)
+    assert response["ok"], response
+    beams = response["snapshot"]["pallet"]["beams"]
+    for layer in project["pallet"]["layers"]:
+        axis = 0 if layer["axis"] == "length" else 1
+        assert any(beam["layerId"] == layer["id"] and abs(beam["center"][axis] - 500) < 1e-6 for beam in beams)
+    restored = response["snapshot"]["project"]
+    from palletlab.application.service import ApplicationService
+    application = ApplicationService()
+    path = tmp_path / "saved.palletlab.json"
+    assert application.save(restored, str(path))["ok"]
+    loaded = application.load(str(path))
+    assert loaded["ok"]
+    assert application.calculate(loaded["project"])["ok"]
+
+
+def test_add_under_support_honours_active_layer_and_changed_margins(tmp_path, monkeypatch):
+    service, project, _model = _support_placement_fixture(tmp_path, monkeypatch)
+    project["pallet"]["pallet_margins"] = [150, 100, 100, 100]
+    response = service.add_beams_under_support("operation", project, 0, ["length"])
+    assert response["ok"], response
+    beams = response["snapshot"]["pallet"]["beams"]
+    assert any(beam["layerId"] == "length" and abs(beam["center"][0] - 550) < 1e-6 for beam in beams)
+    assert not any(beam["layerId"] == "layer-1" and abs(beam["center"][0] - 550) < 1e-6 for beam in beams)
+
+
+def test_add_under_support_uses_rotated_step_placement(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    project["step_model"]["placement_matrix"] = [[0, -1, 0, 1000], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    model.faces[0].point = np.array([600., 300., 210.])
+    result = service.add_beams_under_support("operation", project, 0, ["length", "width"])
+    assert result["ok"], result
+    beams = result["snapshot"]["pallet"]["beams"]
+    assert any(beam["layerId"] == "length" and abs(beam["center"][0] - 700) < 1e-6 for beam in beams)
+    assert any(beam["layerId"] == "width" and abs(beam["center"][1] - 600) < 1e-6 for beam in beams)
+
+
+def test_add_under_support_rejects_unavailable_or_occupied_layer_without_partial_change(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    original = deepcopy(project)
+    for field in ("locked_layer_ids", "hidden_layer_ids"):
+        project["view"][field] = ["width"]
+        result = service.add_beams_under_support("operation", project, 0, ["length", "width"])
+        assert not result["ok"] and "недоступен" in result["error"]
+        project["view"][field] = []
+    model.faces[0].point[1] = 390
+    result = service.add_beams_under_support("operation", project, 0, ["length", "width"])
+    assert not result["ok"] and "места" in result["error"]
+    assert project == original
+
+
+def test_add_under_support_keeps_existing_centered_beam_and_fills_other_layers(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    model.faces[0].point = np.array([223., 500., 210.])
+    response = service.add_beams_under_support("operation", project, 0, ["length", "width", "layer-1"])
+    assert response["ok"], response
+    assert response["alreadyCoveredLayers"] == ["length", "layer-1"]
+    assert response["addedLayers"] == ["width"]
+    beams = response["snapshot"]["pallet"]["beams"]
+    assert sum(beam["layerId"] == "length" and abs(beam["center"][0] - 223) < 1e-5 for beam in beams) == 1
+    assert any(beam["layerId"] == "width" and abs(beam["center"][1] - 500) < 1e-5 for beam in beams)
+
+
+def test_add_under_support_reports_when_every_selected_layer_already_has_a_beam(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    model.faces[0].point = np.array([223., 377., 210.])
+    response = service.add_beams_under_support("operation", project, 0, ["length", "width"])
+    assert not response["ok"] and "уже находятся" in response["error"]
+
+
+def test_add_under_support_rejects_non_support_face(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    model.faces[0].point[2] += 10
+    result = service.add_beams_under_support("operation", project, 0, ["length"])
+    assert not result["ok"] and "нижнюю грань" in result["error"]
+
+
+def test_add_under_support_rejects_changed_source_model(tmp_path, monkeypatch):
+    service, project, _model = _support_placement_fixture(tmp_path, monkeypatch)
+    source = Path(project["step_model"]["source"])
+    stat = source.stat()
+    service._operations["operation"].update(sourceSize=stat.st_size, sourceModifiedNs=stat.st_mtime_ns)
+    source.write_text("Changed STEP model", encoding="utf-8")
+    result = service.add_beams_under_support("operation", project, 0, ["length"])
+    assert not result["ok"] and "изменилась" in result["error"]
 
 
 def test_step_face_progress_is_separate_from_unmeasurable_stages():

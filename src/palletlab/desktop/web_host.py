@@ -160,6 +160,10 @@ class WebApplicationApi:
         """Change selected beam cross-sections through the domain controller."""
         return ApplicationService().change_beam_sections(project, selection, section)
 
+    def preview_beam_sections(self, project: object, selection: object, section: object) -> dict[str, Any]:
+        """Calculate an unsaved cross-section preview without recording an edit."""
+        return ApplicationService().change_beam_sections(project, selection, section)
+
     @log_edit_operation("beam.change_distance")
     def change_beam_distance(self, project: object, target: object, face_distance: object) -> dict[str, Any]:
         """Apply an editable viewport dimension through the domain controller."""
@@ -436,6 +440,12 @@ class WebApplicationApi:
     @log_edit_operation("step.build_pallet")
     def build_step_pallet(self, operation_id: object, project: object, face_index: object) -> dict[str, Any]:
         return self._step_imports.build_pallet(operation_id, project, face_index)
+
+    @log_edit_operation("beam.add_under_support")
+    def add_beams_under_support(
+        self, operation_id: object, project: object, face_index: object, layer_ids: object,
+    ) -> dict[str, Any]:
+        return self._step_imports.add_beams_under_support(operation_id, project, face_index, layer_ids)
 
     def _choose_file(self, mode: str) -> str | None:
         if self._window is None:

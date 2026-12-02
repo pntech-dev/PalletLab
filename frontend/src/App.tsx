@@ -1,5 +1,6 @@
 import { toast } from "./design/Toast";
 import { editorChanges, editorProjectState } from "./editorDiagnostics";
+import { canUndoViewportSelection } from "./viewportSelection";
 import { formatSupportDistances } from "./distanceFormatting";
 import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
 import {
@@ -69,6 +70,7 @@ import {
 import { Tooltip, TooltipProvider } from "./design/Tooltip";
 import { installIconHoverAnimations } from "./design/iconHoverAnimation";
 import { Hud, HudHint } from "./design/Hud";
+import { BeamPlacementModes } from "./design/BeamPlacementModes";
 import { detailCount, PalletSummary } from "./design/PalletSummary";
 import { Scrollbar } from "./design/Scrollbar";
 import { ScrollFade } from "./design/ScrollFade";
@@ -138,6 +140,7 @@ type CalculationResponse = {
     ok: boolean;
     error?: string;
     layerId?: string;
+    alreadyCoveredLayers?: string[];
     snapshot?: {
         project: Project;
         pallet: {
@@ -266,6 +269,7 @@ export type Project = {
 type ProjectHistory = { undo: Project[]; redo: Project[] };
 type Material = { id: string; name: string };
 type BeamSection = { height: number; width: number };
+const BEAM_PREVIEW_DELAY_MS = 300;
 const SECTION_PRESETS = [
     { id: "70x50", label: "70 × 50 мм", height: 70, width: 50 },
     { id: "25x100", label: "25 × 100 мм", height: 25, width: 100 },
@@ -469,6 +473,11 @@ declare global {
                     selection: Record<string, number[]>,
                     section: BeamSection,
                 ) => Promise<CalculationResponse>;
+                preview_beam_sections: (
+                    project: object,
+                    selection: Record<string, number[]>,
+                    section: BeamSection,
+                ) => Promise<CalculationResponse>;
                 change_beam_distance: (
                     project: object,
                     target: DimensionTarget,
@@ -559,6 +568,9 @@ declare global {
                     project: Project,
                     faceIndex: number,
                 ) => Promise<StepPalletResponse>;
+                add_beams_under_support: (
+                    operationId: string, project: Project, faceIndex: number, layerIds: string[],
+                ) => Promise<CalculationResponse>;
             };
         };
     }
@@ -1245,6 +1257,12 @@ export function App() {
     });
     const [sectionPreset, setSectionPreset] =
         useState<SectionPresetId>("70x50");
+    const [sectionPreview, setSectionPreview] = useState<{
+        project: Project;
+        selectedBeams: ViewportBeam[];
+        beams: ViewportBeam[];
+        dimensions: ViewportDimension[];
+    } | null>(null);
     const [customLayerSectionIds, setCustomLayerSectionIds] = useState<
         string[]
     >([]);
@@ -1264,9 +1282,13 @@ export function App() {
         { beam: ViewportBeam; point: ViewportPoint }[]
     >([]);
     const [manualDistance, setManualDistance] = useState(0);
+    const [previewManualDistance, setPreviewManualDistance] = useState(manualDistance);
     const [manualReferenceMode, setManualReferenceMode] = useState<
-        "base" | "face" | "between"
+        "base" | "face" | "between" | "under-support"
     >("base");
+    const [supportLayerScope, setSupportLayerScope] = useState<"all" | "active">("all");
+    const [supportBeamBusy, setSupportBeamBusy] = useState(false);
+    const supportBeamInFlight = useRef(false);
     const [manualReference, setManualReference] = useState<ViewportBeam | null>(
         null,
     );
@@ -1296,6 +1318,33 @@ export function App() {
               )
             : null;
     const manualBeamInFlight = useRef(false);
+    useEffect(() => {
+        const timer = window.setTimeout(() => setPreviewManualDistance(manualDistance), BEAM_PREVIEW_DELAY_MS);
+        return () => window.clearTimeout(timer);
+    }, [manualDistance]);
+    useEffect(() => {
+        const api = window.pywebview?.api;
+        if (!api || !project || beamTool !== "section" || selectedBeams.length === 0) {
+            setSectionPreview(null);
+            return;
+        }
+        if (!Number.isFinite(section.height) || !Number.isFinite(section.width) ||
+            section.height <= 0 || section.width <= 0) return;
+        let cancelled = false;
+        const selection = selectedBeams.reduce<Record<string, number[]>>((byLayer, beam) => {
+            (byLayer[beam.layerId] ??= []).push(beam.layerIndex);
+            return byLayer;
+        }, {});
+        const timer = window.setTimeout(() => {
+            void api.preview_beam_sections(project, selection, section).then(response => {
+                if (!cancelled && response.ok && response.snapshot?.pallet) {
+                    setSectionPreview({ project, selectedBeams,
+                        beams: response.snapshot.pallet.beams, dimensions: response.snapshot.pallet.dimensions });
+                }
+            }).catch(() => {});
+        }, BEAM_PREVIEW_DELAY_MS);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [project, beamTool, selectedBeams, section]);
     const [viewportToolError, setViewportToolError] = useState<string | null>(
         null,
     );
@@ -1348,13 +1397,14 @@ export function App() {
             selectedBeams: selectedBeams.map(({ layerId, physicalLayerId, layerIndex }) => ({ layerId, physicalLayerId, layerIndex })),
             selectedDimension: selectedDimension ? { layerId: selectedDimension.layerId, index: selectedDimension.index } : null,
             distanceValue, selectedSlot, insertionGap, manualDistance, manualReferenceMode, manualReferenceFace,
+            supportLayerScope, selectedStepFace,
             manualSupports: manualSupports.map(({ beam, point }) => ({ layerId: beam.layerId, layerIndex: beam.layerIndex, point })),
             manualReference: manualReference ? { layerId: manualReference.layerId, layerIndex: manualReference.layerIndex } : null,
             manualSecondReference: manualSecondReference ? { layerId: manualSecondReference.beam.layerId, layerIndex: manualSecondReference.beam.layerIndex, face: manualSecondReference.face } : null,
         });
     }, [beamTool, insertionMode, dimensionEditing, section, sectionPreset, selectedBeams, selectedDimension,
         distanceValue, selectedSlot, insertionGap, manualDistance, manualReferenceMode, manualReferenceFace,
-        manualSupports, manualReference, manualSecondReference, Boolean(project)]);
+        manualSupports, manualReference, manualSecondReference, supportLayerScope, selectedStepFace, Boolean(project)]);
     const currentHistory = useMemo(
         () =>
             JSON.stringify({
@@ -2530,6 +2580,10 @@ export function App() {
     }
 
     function selectStepSupport(faceId: number) {
+        if (insertionMode && manualReferenceMode === "under-support" && stepPalletBuilt) {
+            setSelectedStepFace(faceId);
+            return;
+        }
         if (stepPalletBuilt || buildingStepPallet) return;
         setSelectedStepFace(faceId);
         // The established desktop workflow starts the calculation directly from a
@@ -2613,6 +2667,7 @@ export function App() {
             return;
         }
         if (insertionMode) {
+            if (manualReferenceMode === "under-support" && manualSupports.length === 2) return;
             if (
                 (manualReferenceMode === "face" ||
                     manualReferenceMode === "between") &&
@@ -2809,32 +2864,20 @@ export function App() {
         setManualSecondReference(null);
         setManualReferenceFace("x_min");
         setManualReferenceMode("base");
+        setSelectedStepFace(null);
+        setSupportLayerScope("all");
         setSelectedBeams([]);
     }
 
     function undoLastToolSelection() {
         setViewportToolError(null);
-        if (!stepPalletBuilt && !buildingStepPallet && stepModel) {
-            setSelectedStepFace(null);
-            return;
-        }
         if (insertionMode) {
-            if (manualSecondReference) {
-                setManualSecondReference(null);
-                return;
-            }
-            if (manualReference) {
-                setManualReference(null);
-                return;
-            }
-            setManualSupports((current) => current.slice(0, -1));
-            return;
+            setManualSupports(current => current.slice(0, -1));
+        } else if (beamTool !== "none") {
+            setSelectedBeams(current => current.slice(0, -1));
+        } else if (dimensionEditing) {
+            setSelectedDimension(null);
         }
-        if (beamTool !== "none") {
-            setSelectedBeams((current) => current.slice(0, -1));
-            return;
-        }
-        if (dimensionEditing) setSelectedDimension(null);
     }
 
     function activateBeamTool(tool: "delete" | "section") {
@@ -2966,6 +3009,42 @@ export function App() {
         }
     }
 
+    async function addBeamsUnderSupport() {
+        const api = window.pywebview?.api;
+        if (!api || !project || !stepImport?.operationId || selectedStepFace === null || supportBeamInFlight.current) return;
+        const layers = supportLayerScope === "all" ? project.pallet.layers.map(layer => layer.id)
+            : selectedLayerId ? [selectedLayerId] : [];
+        if (!layers.length) {
+            showViewportToolError("Выберите активный слой поддона.");
+            return;
+        }
+        supportBeamInFlight.current = true;
+        setSupportBeamBusy(true);
+        try {
+            const response = await api.add_beams_under_support(stepImport.operationId, project, selectedStepFace, layers);
+            if (!response.ok || !response.snapshot) {
+                showViewportToolError(response.error ?? "Не удалось добавить брусья под опорой.");
+                return;
+            }
+            if (currentProject.current !== project) {
+                showViewportToolError("Проект изменился во время добавления. Повторите действие.");
+                return;
+            }
+            updateHistory(project, response.snapshot.project);
+            applyProject(response.snapshot.project);
+            applyCalculation(response);
+            stopInsertion();
+            toast("success", "Брусья добавлены под опорой", response.alreadyCoveredLayers?.length
+                ? "На остальных выбранных слоях брусья уже были под опорой."
+                : undefined);
+        } catch (error) {
+            showViewportToolError(error instanceof Error ? error.message : "Не удалось добавить брусья под опорой.");
+        } finally {
+            supportBeamInFlight.current = false;
+            setSupportBeamBusy(false);
+        }
+    }
+
     const lastFocusViaPointer = useRef(false);
     useEffect(() => {
         const pointer = () => { lastFocusViaPointer.current = true; };
@@ -3036,6 +3115,7 @@ export function App() {
                 return;
             }
             if (event.key === "Enter") {
+                if (event.target instanceof HTMLInputElement && event.target.type === "radio") return;
                 // Handled here in the capture phase so confirming works no matter
                 // which element holds focus; the HUD inputs no longer confirm
                 // themselves, which also keeps a focused input from double-firing.
@@ -3049,6 +3129,7 @@ export function App() {
                     event.target instanceof HTMLTextAreaElement;
                 if (insertionMode && manualSupports.length === 2) {
                     const ready =
+                        !(manualReferenceMode === "under-support" && (selectedStepFace === null || supportBeamBusy)) &&
                         !(manualReferenceMode === "face" && !manualReference) &&
                         !(manualReferenceMode === "between" && !manualBetween);
                     if (
@@ -3057,7 +3138,8 @@ export function App() {
                         (inHud || !editable)
                     ) {
                         event.preventDefault();
-                        void addManualBeam();
+                        if (manualReferenceMode === "under-support") void addBeamsUnderSupport();
+                        else void addManualBeam();
                     }
                     return;
                 }
@@ -3696,6 +3778,14 @@ export function App() {
     const rounding = project?.pallet.length.round_pallet_size
         ? (String(project.pallet.length.rounding_step) as "5" | "50")
         : "none";
+    const allowUndoSelection = canUndoViewportSelection({
+        selectingModelFace: !stepPalletBuilt && !buildingStepPallet && stepModel !== null,
+        insertionMode,
+        supportCount: manualSupports.length,
+        referenceMode: manualReferenceMode,
+        beamTool,
+        dimensionEditing,
+    });
     const manualHud: ReactNode =
         insertionMode && manualSupports.length === 2 ? (
             <Hud
@@ -3703,8 +3793,10 @@ export function App() {
                 actions={
                     <>
                         <Button
-                            onClick={addManualBeam}
+                            onClick={manualReferenceMode === "under-support" ? addBeamsUnderSupport : addManualBeam}
                             disabled={
+                                supportBeamBusy ||
+                                (manualReferenceMode === "under-support" && selectedStepFace === null) ||
                                 (manualReferenceMode === "face" &&
                                     !manualReference) ||
                                 (manualReferenceMode === "between" &&
@@ -3719,19 +3811,16 @@ export function App() {
                     </>
                 }
             >
-                <label>
-                    Отсчёт расстояния
-                    <Combobox
+                <TooltipProvider delay={350}>
+                    <BeamPlacementModes
                         value={manualReferenceMode}
-                        options={[
-                            { value: "base", label: "От нулевой точки" },
-                            { value: "face", label: "От выбранной грани" },
-                            { value: "between", label: "Между двух граней" },
-                        ]}
+                        hasModel={Boolean(stepModel && stepPalletBuilt)}
                         onChange={(mode) => {
                             setManualReferenceMode(mode);
                             setManualReference(null);
                             setManualSecondReference(null);
+                            setSelectedStepFace(null);
+                            if (mode === "under-support") setSupportLayerScope("all");
                             setManualDistance(
                                 mode === "base"
                                     ? basePointDistance(manualSupports[0])
@@ -3739,7 +3828,15 @@ export function App() {
                             );
                         }}
                     />
-                </label>
+                </TooltipProvider>
+                {manualReferenceMode === "under-support" ? <>
+                    <div className="support-layer-scope">
+                        <SegmentedControl label="Слои для добавления" value={supportLayerScope}
+                            options={[{ value: "all", label: "Все слои" }, { value: "active", label: "Активный" }]}
+                            onChange={setSupportLayerScope} />
+                    </div>
+                    <HudHint>Выберите нижнюю грань опоры оборудования.</HudHint>
+                </> : <>
                 <label>
                     {manualReferenceMode === "between"
                         ? "От нулевой точки, мм"
@@ -3765,6 +3862,7 @@ export function App() {
                 <HudHint id="manual-distance-hint">
                     Расстояние задаёт положение бруса вдоль выбранных опор.
                 </HudHint>
+                </>}
             </Hud>
         ) : null;
     const dimensionHud: ReactNode =
@@ -5598,12 +5696,18 @@ export function App() {
                                     >
                                         <PalletViewport
                                             beams={
-                                                calculation.snapshot.pallet
-                                                    .beams
+                                                sectionPreview && sectionPreview.project === project &&
+                                                sectionPreview.selectedBeams === selectedBeams &&
+                                                beamTool === "section"
+                                                    ? sectionPreview.beams
+                                                    : calculation.snapshot.pallet.beams
                                             }
                                             dimensions={
-                                                calculation.snapshot.pallet
-                                                    .dimensions
+                                                sectionPreview && sectionPreview.project === project &&
+                                                sectionPreview.selectedBeams === selectedBeams &&
+                                                beamTool === "section"
+                                                    ? sectionPreview.dimensions
+                                                    : calculation.snapshot.pallet.dimensions
                                             }
                                             preset={camera}
                                             presetRequest={cameraRequest}
@@ -5642,8 +5746,9 @@ export function App() {
                                             selectedStepFace={selectedStepFace}
                                             onSelectStepFace={selectStepSupport}
                                             stepFaceSelectionEnabled={
-                                                !stepPalletBuilt &&
-                                                !buildingStepPallet
+                                                (!stepPalletBuilt && !buildingStepPallet) ||
+                                                (stepPalletBuilt && insertionMode && manualSupports.length === 2 &&
+                                                    manualReferenceMode === "under-support")
                                             }
                                             showPallet={
                                                 stepModel === null ||
@@ -5715,7 +5820,7 @@ export function App() {
                                             selectedSlot={selectedSlot}
                                             onSelectInsertion={selectInsertion}
                                             manualSupports={manualSupports}
-                                            manualSection={manualBeamSection}
+                                            manualSection={manualReferenceMode === "under-support" ? undefined : manualBeamSection}
                                             manualReference={
                                                 manualReference
                                                     ? {
@@ -5737,7 +5842,7 @@ export function App() {
                                                 manualReferenceMode ===
                                                 "between"
                                             }
-                                            manualDistance={manualDistance}
+                                            manualDistance={previewManualDistance}
                                             manualHud={manualHud}
                                             dimensionHud={dimensionHud}
                                             sectionHud={sectionHud}
@@ -5776,20 +5881,25 @@ export function App() {
                                                     </button>
                                                 </Tooltip>
                                             }
-                                            toolHint={
+                                            toolHint={(() => {
+                                                const message =
                                                 !stepPalletBuilt &&
                                                 !buildingStepPallet &&
                                                 stepModel !== null
                                                     ? selectedStepFace === null
-                                                        ? "Выберите нижнюю грань опоры\nПКМ — отменить последний выбор"
-                                                        : "Грань опоры выбрана\nПКМ — отменить последний выбор"
+                                                        ? "Выберите нижнюю грань опоры"
+                                                        : "Грань опоры выбрана"
                                                     : insertionMode
-                                                      ? manualSupports.length ===
+                                                      ? manualReferenceMode === "under-support" && manualSupports.length === 2
+                                                        ? selectedStepFace === null
+                                                            ? "Выберите нижнюю грань опоры оборудования"
+                                                            : "Опора выбрана. Нажмите «Добавить»"
+                                                        : manualSupports.length ===
                                                         0
-                                                          ? "Выберите первый опорный брус\nПКМ — отменить последний выбор"
+                                                          ? "Выберите первый опорный брус"
                                                           : manualSupports.length ===
                                                               1
-                                                            ? "Выберите второй параллельный опорный брус\nПКМ — отменить последний выбор"
+                                                            ? "Выберите второй параллельный опорный брус"
                                                             : (manualReferenceMode ===
                                                                     "face" &&
                                                                     !manualReference) ||
@@ -5797,16 +5907,19 @@ export function App() {
                                                                     "between" &&
                                                                     (!manualReference ||
                                                                         !manualSecondReference))
-                                                              ? `Выберите ${manualReferenceMode === "between" ? (manualReference ? "вторую" : "первую") : "боковую"} грань для отсчёта\nПКМ — отменить последний выбор`
-                                                              : "Укажите расстояние в панели\nПКМ — отменить последний выбор"
+                                                              ? `Выберите ${manualReferenceMode === "between" ? (manualReference ? "вторую" : "первую") : "боковую"} грань для отсчёта`
+                                                              : "Укажите расстояние в панели"
                                                       : beamTool === "delete"
-                                                        ? "Выберите брусья для удаления\nПКМ — отменить последний выбор"
+                                                        ? "Выберите брусья для удаления"
                                                         : beamTool === "section"
-                                                          ? "Выберите брусья для изменения сечения\nПКМ — отменить последний выбор"
+                                                          ? "Выберите брусья для изменения сечения"
                                                           : dimensionEditing
-                                                            ? "Выберите размерную линию для редактирования\nПКМ — отменить последний выбор"
-                                                            : null
-                                            }
+                                                            ? "Выберите размерную линию для редактирования"
+                                                            : null;
+                                                return message && allowUndoSelection
+                                                    ? `${message}\nПКМ — отменить последний выбор`
+                                                    : message;
+                                            })()}
                                             toolError={viewportToolError}
                                             toolHintCanExit={
                                                 insertionMode ||
@@ -5832,16 +5945,7 @@ export function App() {
                                             insetsDurationMs={
                                                 viewportExpanded ? 340 : 420
                                             }
-                                            onUndoToolSelection={
-                                                (!stepPalletBuilt &&
-                                                    !buildingStepPallet &&
-                                                    stepModel !== null) ||
-                                                insertionMode ||
-                                                beamTool !== "none" ||
-                                                dimensionEditing
-                                                    ? undoLastToolSelection
-                                                    : undefined
-                                            }
+                                            onUndoToolSelection={allowUndoSelection ? undoLastToolSelection : undefined}
                                             beamSelectionEnabled={
                                                 insertionMode ||
                                                 beamTool !== "none"
