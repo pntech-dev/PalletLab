@@ -89,6 +89,22 @@ def test_section_preview_matches_commit_without_changing_project_or_logging_edit
     assert preview["snapshot"]["pallet"] == applied["snapshot"]["pallet"]
 
 
+def test_array_preview_matches_commit_without_recording_an_edit(caplog) -> None:
+    api = WebApplicationApi()
+    project = api.default_project()
+    original = json.dumps(project, sort_keys=True)
+    source = {"layerId": "length", "layerIndex": 1}
+    options = {"count": 2, "direction": "positive", "mode": "target",
+               "targets": [{"layerId": "length", "layerIndex": 2}]}
+    with caplog.at_level("INFO", logger="palletlab.operations"):
+        preview = api.preview_array_beams(project, source, options)
+    assert preview["ok"], preview
+    assert json.dumps(project, sort_keys=True) == original
+    assert "beam.array" not in caplog.text
+    applied = api.array_beams(project, source, options)
+    assert preview["snapshot"]["pallet"] == applied["snapshot"]["pallet"]
+
+
 def test_restore_step_uses_import_service_and_reports_missing_path(monkeypatch, tmp_path) -> None:
     api = WebApplicationApi()
     source = str(tmp_path / "model.step")

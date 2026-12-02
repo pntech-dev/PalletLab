@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from collections import Counter
 import logging
 from math import isfinite
 from pathlib import Path
@@ -11,6 +12,10 @@ from typing import Any, cast
 from palletlab.application.snapshots import project_snapshot
 from palletlab.controllers.pallet_controller import PalletController
 from palletlab.core.models import BeamSection, DirectionInput, LayerInput
+from palletlab.core.beam_array import array_centres
+from palletlab.core.calculator import calculate_direction, direction_for_envelope
+from palletlab.core.models import InsertionSlot
+from palletlab.core.validation import CalculationError
 from palletlab.core.materials import MATERIALS
 from palletlab.core.persistence import (
     ProjectPersistenceError,
@@ -36,6 +41,119 @@ LOGGER = logging.getLogger(__name__)
 
 class ApplicationService:
     """Run validated project commands without exposing a GUI toolkit to callers."""
+
+    def array_beams(self, project: object, source: object, options: object) -> dict[str, Any]:
+        """Insert an array as one atomic edit of a layer's beam grid."""
+        try:
+            state = project_from_dict(project)
+            if not isinstance(source, dict) or not isinstance(options, dict):
+                raise ValueError("Некорректные параметры массива.")
+            layer_id, index = source.get("layerId"), source.get("layerIndex")
+            count, direction, mode = options.get("count"), options.get("direction"), options.get("mode")
+            if (not isinstance(layer_id, str) or not isinstance(index, int) or isinstance(index, bool)
+                    or not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 200
+                    or direction not in ("positive", "negative", "both") or mode not in ("gap", "target")):
+                raise ValueError("Некорректные параметры массива.")
+            if layer_id in state.locked_layer_ids:
+                raise ValueError("Слой заблокирован. Сначала разблокируйте его.")
+            controller, errors = self._controller_for(state)
+            if controller.recalculate_from_state(show_error=False) is None or state.result is None:
+                raise ValueError(errors[-1] if errors else "Не удалось рассчитать поддон.")
+            original = state.result
+            locked_geometry = _locked_layer_geometry(state)
+            locked_content = _locked_layer_content(state)
+            beam = next((b for b in original.beams_3d if (b.layer_id, b.layer_index) == (layer_id, index)), None)
+            layer = next((item for item in state.layers if item.layer_id == layer_id), None)
+            manual = next((item for item in state.manual_beams if item.beam_id == layer_id and index == 0), None)
+            physical_ids = beam_layer_ids(state.layers, state.manual_beams)
+            physical_layer = physical_ids.get(layer_id, layer_id)
+            if physical_layer in state.locked_layer_ids:
+                raise ValueError("Слой заблокирован. Сначала разблокируйте его.")
+            if beam is None or (layer is None and manual is None):
+                raise ValueError("Выберите исходный брус слоя.")
+            axis = layer.axis if layer else ("length" if beam.orientation == "width" else "width")
+            coordinate = (lambda b: b.x) if axis == "length" else (lambda b: b.y)
+            width_of = (lambda b: b.size_x) if axis == "length" else (lambda b: b.size_y)
+            source_width = width_of(beam)
+            sides = (-1, 1) if direction == "both" else ((1,) if direction == "positive" else (-1,))
+            targets = options.get("targets", [])
+            if not isinstance(targets, list):
+                raise ValueError("Выберите конечные брусья.")
+            positions = []
+            for side in sides:
+                if mode == "gap":
+                    gap = options.get("gap")
+                    if not isinstance(gap, (int, float)) or isinstance(gap, bool):
+                        raise ValueError("Укажите зазор между брусьями.")
+                    positions.extend(array_centres(coordinate(beam), source_width, count, direction=side, gap=gap))
+                else:
+                    candidates = [b for b in original.beams_3d if any(
+                        isinstance(t, dict) and (t.get("layerId"), t.get("layerIndex")) == (b.layer_id, b.layer_index)
+                        for t in targets) and physical_ids.get(b.layer_id, b.layer_id) == physical_layer
+                        and b.orientation == beam.orientation and (coordinate(b) - coordinate(beam)) * side > 0]
+                    if len(candidates) != 1:
+                        raise ValueError("Выберите по одному конечному брусу в каждом направлении.")
+                    target = candidates[0]
+                    positions.extend(array_centres(coordinate(beam), source_width, count, direction=side,
+                                                   target=coordinate(target), target_width=width_of(target)))
+            if manual is not None:
+                known = {item.beam_id for item in state.manual_beams}
+                for position in sorted(positions):
+                    number = 1
+                    while f"manual-{number}" in known:
+                        number += 1
+                    beam_id = f"manual-{number}"
+                    known.add(beam_id)
+                    side = "max" if position > coordinate(beam) else "min"
+                    face = ("x_" if axis == "length" else "y_") + side
+                    state.manual_beams.append(replace(
+                        manual, beam_id=beam_id, reference_support=(layer_id, index),
+                        reference_face=face, distance=abs(position - coordinate(beam)) - source_width,
+                        second_reference_support=None, second_reference_face=None,
+                    ))
+                if controller.recalculate_from_state(show_error=False) is None:
+                    raise ValueError(errors[-1] if errors else "Не удалось построить массив.")
+                if _locked_layer_geometry(state) != locked_geometry or _locked_layer_content(state) != locked_content:
+                    raise ValueError("Операция изменяет заблокированный слой.")
+                return {"ok": True, "snapshot": project_snapshot(state)}
+            for position in sorted(positions):
+                current = state.result
+                if current is None:
+                    raise ValueError("Не удалось пересчитать поддон.")
+                for other in current.beams_3d:
+                    if (physical_ids.get(other.layer_id, other.layer_id) == physical_layer
+                            and other.orientation == beam.orientation
+                            and abs(coordinate(other) - position) < (source_width + width_of(other)) / 2 - 1e-7):
+                        raise ValueError("Брус массива пересекается с существующим брусом.")
+                current_layer = next(item for item in state.layers if item.layer_id == layer_id)
+                envelope = current.length_result if axis == "length" else current.width_result
+                grid = calculate_direction(direction_for_envelope(current_layer.direction, envelope.raw_pallet_size))
+                slot_index = next((i for i in range(len(grid.gaps))
+                                   if grid.beam_centers[i] < position < grid.beam_centers[i + 1]), None)
+                if slot_index is None:
+                    raise ValueError("Брус массива находится за пределами слоя.")
+                clear_gap = position - grid.beam_centers[slot_index] - grid.beam_width
+                maximum = grid.gaps[slot_index] - grid.beam_width
+                slot = InsertionSlot(axis, slot_index, maximum, clear_gap, layer_id)
+                if not controller.begin_insertion(slot) or controller.confirm_insertion(clear_gap) is None:
+                    raise ValueError(errors[-1] if errors else "Брус массива не помещается в слой.")
+                sections = state.layer_sections if state.multi_layer_mode else state.beam_sections
+                sections[(layer_id, slot_index + 1)] = BeamSection(beam.size_z, source_width)
+                if controller.recalculate_from_state(show_error=False) is None:
+                    raise ValueError(errors[-1] if errors else "Не удалось пересчитать поддон.")
+            def geometry(item):
+                return (item.x, item.y, item.z, item.size_x, item.size_y, item.size_z, item.orientation)
+            if Counter(map(geometry, original.beams_3d)) - Counter(map(geometry, state.result.beams_3d)):
+                raise ValueError("Массив изменяет существующие брусья. Выберите другое расположение.")
+            copies = Counter(map(geometry, state.result.beams_3d)) - Counter(map(geometry, original.beams_3d))
+            copy_positions = sorted((item[0] if axis == "length" else item[1]) for item in copies.elements())
+            if len(copy_positions) != len(positions) or any(abs(a - b) > 1e-6 for a, b in zip(copy_positions, sorted(positions))):
+                raise ValueError("Не удалось сохранить точное расположение брусьев массива.")
+            if _locked_layer_geometry(state) != locked_geometry or _locked_layer_content(state) != locked_content:
+                raise ValueError("Операция изменяет заблокированный слой.")
+            return {"ok": True, "snapshot": project_snapshot(state)}
+        except (ProjectPersistenceError, CalculationError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
 
     def calculate(self, project: object) -> dict[str, Any]:
         """Validate *project*, rebuild it and return a frontend-safe snapshot."""

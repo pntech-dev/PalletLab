@@ -173,6 +173,21 @@ class WebApplicationApi:
     def insert_beam(self, project: object, slot: object, clear_gap: object) -> dict[str, Any]:
         return ApplicationService().insert_beam(project, slot, clear_gap)
 
+    @log_edit_operation("beam.array")
+    def array_beams(self, project: object, source: object, options: object) -> dict[str, Any]:
+        return ApplicationService().array_beams(project, source, options)
+
+    def preview_array_beams(self, project: object, source: object, options: object) -> dict[str, Any]:
+        """Calculate an array preview without recording an edit."""
+        service = ApplicationService()
+        before = service.calculate(project)
+        if not before.get("ok"):
+            return before
+        preview = service.array_beams(project, source, options)
+        if preview.get("ok"):
+            preview["originalBeams"] = before["snapshot"]["pallet"]["beams"]
+        return preview
+
     @log_edit_operation("beam.add_manual")
     def add_manual_beam(self, project: object, supports: object, options: object) -> dict[str, Any]:
         return ApplicationService().add_manual_beam(project, supports, options)

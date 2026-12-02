@@ -12,7 +12,7 @@ export function canUndoViewportSelection(options: {
     insertionMode: boolean;
     supportCount: number;
     referenceMode: ReferenceMode;
-    beamTool: "none" | "delete" | "section";
+    beamTool: "none" | "delete" | "section" | "array";
     dimensionEditing: boolean;
 }): boolean {
     if (options.selectingModelFace) return false;

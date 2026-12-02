@@ -71,6 +71,8 @@ import { Tooltip, TooltipProvider } from "./design/Tooltip";
 import { installIconHoverAnimations } from "./design/iconHoverAnimation";
 import { Hud, HudHint } from "./design/Hud";
 import { BeamPlacementModes } from "./design/BeamPlacementModes";
+import { ArrayModes } from "./design/ArrayModes";
+import { addedArrayBeams } from "./arrayPreview";
 import { detailCount, PalletSummary } from "./design/PalletSummary";
 import { Scrollbar } from "./design/Scrollbar";
 import { ScrollFade } from "./design/ScrollFade";
@@ -105,6 +107,7 @@ import {
     X,
     ScanSquare,
     LayersPlus,
+    LayoutArrowRight,
 } from "lucide-react";
 import logo from "./assets/logo.svg";
 import {
@@ -138,6 +141,7 @@ type ApplicationStatus = {
 
 type CalculationResponse = {
     ok: boolean;
+    originalBeams?: ViewportBeam[];
     error?: string;
     layerId?: string;
     alreadyCoveredLayers?: string[];
@@ -488,6 +492,8 @@ declare global {
                     slot: InsertionSlot,
                     clearGap: number,
                 ) => Promise<CalculationResponse>;
+                array_beams: (project: object, source: object, options: object) => Promise<CalculationResponse>;
+                preview_array_beams: (project: object, source: object, options: object) => Promise<CalculationResponse>;
                 add_manual_beam: (
                     project: object,
                     supports: { layerId: string; layerIndex: number }[],
@@ -1248,9 +1254,15 @@ export function App() {
         useState(false);
     const [buildingStepPallet, setBuildingStepPallet] = useState(false);
     const [selectedBeams, setSelectedBeams] = useState<ViewportBeam[]>([]);
-    const [beamTool, setBeamTool] = useState<"none" | "delete" | "section">(
+    const [beamTool, setBeamTool] = useState<"none" | "delete" | "section" | "array">(
         "none",
     );
+    const [arrayDirection, setArrayDirection] = useState<"positive" | "negative" | "both" | null>(null);
+    const [arrayMode, setArrayMode] = useState<"gap" | "target">("gap");
+    const [arrayCount, setArrayCount] = useState(1);
+    const [arrayGap, setArrayGap] = useState(100);
+    const [arrayBusy, setArrayBusy] = useState(false);
+    const [arrayPreview, setArrayPreview] = useState<ViewportBeam[]>([]);
     const [section, setSection] = useState<BeamSection>({
         height: 70,
         width: 50,
@@ -1345,6 +1357,28 @@ export function App() {
         }, BEAM_PREVIEW_DELAY_MS);
         return () => { cancelled = true; window.clearTimeout(timer); };
     }, [project, beamTool, selectedBeams, section]);
+    useEffect(() => {
+        setArrayPreview([]);
+        const api = window.pywebview?.api;
+        const source = selectedBeams[0];
+        const requiredTargets = arrayDirection === "both" ? 2 : 1;
+        if (!api || !project || beamTool !== "array" || !source || !arrayDirection ||
+            !Number.isInteger(arrayCount) || arrayCount < 1 || arrayCount > 200 ||
+            (arrayMode === "gap" && (!Number.isFinite(arrayGap) || arrayGap < 0)) ||
+            (arrayMode === "target" && selectedBeams.length - 1 !== requiredTargets)) return;
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void api.preview_array_beams(project, { layerId: source.layerId, layerIndex: source.layerIndex }, {
+                count: arrayCount, direction: arrayDirection, mode: arrayMode, gap: arrayGap,
+                targets: selectedBeams.slice(1).map(beam => ({ layerId: beam.layerId, layerIndex: beam.layerIndex })),
+            }).then(response => {
+                if (cancelled) return;
+                if (response.ok && response.originalBeams && response.snapshot?.pallet) setArrayPreview(addedArrayBeams(response.originalBeams, response.snapshot.pallet.beams));
+                else showViewportToolError(response.error ?? "Не удалось построить массив.", true);
+            }).catch(() => { if (!cancelled) showViewportToolError("Не удалось рассчитать превью.", true); });
+        }, BEAM_PREVIEW_DELAY_MS);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [project, beamTool, selectedBeams, arrayDirection, arrayMode, arrayCount, arrayGap]);
     const [viewportToolError, setViewportToolError] = useState<string | null>(
         null,
     );
@@ -2734,6 +2768,39 @@ export function App() {
         } else if (beamTool === "none") {
             return;
         }
+        if (beamTool === "array") {
+            const source = selectedBeams[0];
+            if (source && source.layerId === beam.layerId && source.layerIndex === beam.layerIndex && arrayDirection !== "both") {
+                const component = source.orientation === "width" ? normal?.[0] : normal?.[2];
+                if (component !== undefined && Math.abs(component) > 0.9) {
+                    setArrayDirection(component > 0 ? "positive" : "negative");
+                    setSelectedBeams(current => current.slice(0, 1));
+                    return;
+                }
+            }
+            if (source && arrayMode === "target" && (source.layerId !== beam.layerId || source.layerIndex !== beam.layerIndex)) {
+                const axis = source.orientation === "width" ? 0 : 1;
+                if (beam.physicalLayerId !== source.physicalLayerId || beam.orientation !== source.orientation || beam.center[axis] === source.center[axis]) {
+                    showViewportToolError("Выберите параллельный брус на том же слое.");
+                    return;
+                }
+                const side = beam.center[axis] > source.center[axis] ? "positive" : "negative";
+                if (arrayDirection !== "both") setArrayDirection(side);
+                setSelectedBeams(current => {
+                    const targets = current.slice(1).filter(item => item.layerId !== beam.layerId || item.layerIndex !== beam.layerIndex);
+                    if (targets.length !== current.length - 1) return [current[0], ...targets];
+                    if (arrayDirection !== "both") return [current[0], beam];
+                    return [current[0], ...targets.filter(item => (item.center[axis] > source.center[axis]) !== (side === "positive")), beam];
+                });
+                return;
+            }
+            setSelectedBeams(current => {
+                if (current.some(item => item.layerId === beam.layerId && item.layerIndex === beam.layerIndex)) return [];
+                return [beam];
+            });
+            setArrayDirection(current => current === "both" ? current : null);
+            return;
+        }
         setSelectedBeams((selected) => {
             const alreadySelected = selected.some(
                 (item) =>
@@ -2880,11 +2947,32 @@ export function App() {
         }
     }
 
-    function activateBeamTool(tool: "delete" | "section") {
+    function activateBeamTool(tool: "delete" | "section" | "array") {
         stopDimensionEditing();
         stopInsertion();
         setBeamTool(tool);
         setSelectedBeams([]);
+    }
+
+    async function applyBeamArray() {
+        const api = window.pywebview?.api;
+        const source = selectedBeams[0];
+        if (!api || !project || !source || !arrayDirection || arrayBusy) return;
+        setArrayBusy(true);
+        try {
+            const response = await api.array_beams(project,
+                { layerId: source.layerId, layerIndex: source.layerIndex },
+                { count: arrayCount, direction: arrayDirection, mode: arrayMode, gap: arrayGap,
+                  targets: selectedBeams.slice(1).map(beam => ({ layerId: beam.layerId, layerIndex: beam.layerIndex })) });
+            if (!response.ok) { showViewportToolError(response.error ?? "Не удалось построить массив."); return; }
+            if (response.snapshot) {
+                updateHistory(project, response.snapshot.project);
+                applyProject(response.snapshot.project);
+                applyCalculation(response);
+                setSelectedBeams([]);
+                setBeamTool("none");
+            }
+        } finally { setArrayBusy(false); }
     }
 
     function activateDimensionEditing() {
@@ -3898,6 +3986,23 @@ export function App() {
                 </label>
             </Hud>
         ) : null;
+    const arrayHud: ReactNode = beamTool === "array" && selectedBeams.length > 0 ? (
+        <Hud className="array-hud" title="Массив брусьев" actions={<><Button onClick={() => void applyBeamArray()} disabled={arrayBusy || !arrayDirection || (arrayMode === "target" && selectedBeams.length < (arrayDirection === "both" ? 3 : 2))}>Построить</Button><Button variant="ghost" onClick={() => { setBeamTool("none"); setSelectedBeams([]); }}>Отмена</Button></>}>
+            <TooltipProvider delay={350}>
+            <ArrayModes title="Направление" value={arrayDirection === "both" ? "both" : "one"} options={[
+                { value: "one", label: "В одну сторону", hint: "Выберите сторону непосредственно на модели." },
+                { value: "both", label: "В обе стороны", hint: "Построить одинаковое количество брусьев по обе стороны." },
+            ]} onChange={value => { setArrayDirection(value === "both" ? "both" : null); setSelectedBeams(current => current.slice(0, 1)); }} />
+            <ArrayModes title="Построение" value={arrayMode} options={[
+                { value: "gap", label: "С заданным зазором", hint: "Укажите количество брусьев и зазор между ними." },
+                { value: "target", label: "До бруса", hint: "Выберите конечный брус: копии равномерно распределятся до него." },
+            ]} onChange={value => { setArrayMode(value); setSelectedBeams(current => current.slice(0, 1)); }} />
+            </TooltipProvider>
+            <label>Количество новых брусьев<input type="number" min="1" max="200" step="1" value={arrayCount} onChange={event => setArrayCount(Number(event.target.value))} /></label>
+            {arrayMode === "gap" ? <label>Зазор, мм<input type="number" min="0" value={arrayGap} onChange={event => setArrayGap(Number(event.target.value))} /></label> : <HudHint>Выберите конечный брус на сцене{arrayDirection === "both" ? " с каждой стороны" : ""}.</HudHint>}
+            {arrayDirection !== "both" && <HudHint>Выберите подсвеченную плоскость у края поддона или боковую грань бруса{arrayMode === "target" ? "; можно выбрать конечный брус" : ""}.</HudHint>}
+        </Hud>
+    ) : null;
     const sectionHud: ReactNode =
         beamTool === "section" && selectedBeams.length > 0 ? (
             <Hud
@@ -4137,6 +4242,16 @@ export function App() {
             selected: insertionMode,
             onClick: () =>
                 insertionMode ? stopInsertion() : activateInsertion(),
+        },
+        {
+            id: "array-beam",
+            tooltip: "Создать массив брусьев",
+            label: "Массив брусьев",
+            ariaLabel: "Массив брусьев",
+            icon: <LayoutArrowRight size={16} />,
+            selectable: true,
+            selected: beamTool === "array",
+            onClick: () => beamTool === "array" ? (setBeamTool("none"), setSelectedBeams([])) : activateBeamTool("array"),
         },
         {
             id: "delete-beam",
@@ -5845,7 +5960,11 @@ export function App() {
                                             manualDistance={previewManualDistance}
                                             manualHud={manualHud}
                                             dimensionHud={dimensionHud}
-                                            sectionHud={sectionHud}
+                                            sectionHud={arrayHud ?? sectionHud}
+                                            arrayPreview={beamTool === "array" ? arrayPreview : []}
+                                            arraySource={beamTool === "array" ? selectedBeams[0] : undefined}
+                                            arrayDirection={arrayDirection}
+                                            onArrayDirectionChange={side => { setArrayDirection(side); setSelectedBeams(current => current.slice(0, 1)); }}
                                             toolbar={viewportToolbar}
                                             toolbarRef={setFloatingToolbarEl}
                                             bottomSummary={
@@ -5909,6 +6028,8 @@ export function App() {
                                                                         !manualSecondReference))
                                                               ? `Выберите ${manualReferenceMode === "between" ? (manualReference ? "вторую" : "первую") : "боковую"} грань для отсчёта`
                                                               : "Укажите расстояние в панели"
+                                                      : beamTool === "array"
+                                                        ? (selectedBeams.length === 0 ? "Выберите исходный брус" : !arrayDirection ? "Выберите сторону на модели" : arrayMode === "target" ? "Выберите конечные брусья" : "Настройте массив в панели")
                                                       : beamTool === "delete"
                                                         ? "Выберите брусья для удаления"
                                                         : beamTool === "section"

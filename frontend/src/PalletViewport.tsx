@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { ViewportTip } from "./design/ViewportTip";
 import { placeViewportHint, type Rect } from "./viewportHintPlacement";
+import { arrayDirectionPlanes } from "./arrayDirectionPlanes";
 import { isRightSelectionClick, type RightPointerStart } from "./viewportSelection";
 import { betweenFaces, referenceFaceFromNormal } from "./manualBeamBetween";
 import { manualBeamBaseCenter } from "./manualBeamPreview";
@@ -736,6 +737,10 @@ export default function PalletViewport({
     manualHud,
     dimensionHud,
     sectionHud,
+    arrayPreview = [],
+    arraySource,
+    arrayDirection,
+    onArrayDirectionChange,
     toolbar,
     toolbarRef,
     fitViewControl,
@@ -796,6 +801,10 @@ export default function PalletViewport({
     manualHud?: ReactNode;
     dimensionHud?: ReactNode;
     sectionHud?: ReactNode;
+    arrayPreview?: ViewportBeam[];
+    arraySource?: ViewportBeam;
+    arrayDirection?: "positive" | "negative" | "both" | null;
+    onArrayDirectionChange?: (side: "positive" | "negative") => void;
     toolbar?: ReactNode;
     toolbarRef?: Ref<HTMLDivElement>;
     fitViewControl?: ReactNode;
@@ -1198,6 +1207,7 @@ export default function PalletViewport({
         };
     }, [hasHint]);
     const [hoveredBeam, setHoveredBeam] = useState<string | null>(null);
+    const [hoveredArraySide, setHoveredArraySide] = useState<"positive" | "negative" | null>(null);
     const [hoveredFace, setHoveredFace] = useState<ManualReference | null>(null);
     const selectingReferenceFace = insertionMode && (manualFaceMode || manualBetweenMode) && manualSupports.length === 2;
     useEffect(() => {
@@ -1657,6 +1667,9 @@ export default function PalletViewport({
                 {showDetails && showPallet && manualSecondReference ? (
                     <BeamFaceOverlay reference={manualSecondReference} />
                 ) : null}
+                {showDetails && showPallet && arraySource && (arrayDirection === "positive" || arrayDirection === "negative") ? (
+                    <BeamFaceOverlay reference={{ beam: arraySource, face: `${arraySource.orientation === "width" ? "x" : "y"}_${arrayDirection === "positive" ? "max" : "min"}` as BeamReferenceFace }} />
+                ) : null}
                 {showDetails && showPallet && selectingReferenceFace && hoveredFace &&
                 ![manualReference, manualSecondReference].some(reference =>
                     reference?.beam.layerId === hoveredFace.beam.layerId &&
@@ -1674,6 +1687,28 @@ export default function PalletViewport({
                         />
                     </mesh>
                 ) : null}
+                {showDetails && showPallet && arrayPreview.map((beam, index) => (
+                    <mesh key={`array-preview-${index}`} position={[beam.center[0] / 1000, beam.center[2] / 1000, beam.center[1] / 1000]} raycast={() => null}>
+                        <boxGeometry args={[beam.size[0] / 1000, beam.size[2] / 1000, beam.size[1] / 1000]} />
+                        <meshStandardMaterial color="#2b7fff" transparent opacity={0.34} depthWrite={false} />
+                    </mesh>
+                ))}
+                {showDetails && showPallet && arraySource && arrayDirection !== "both" && onArrayDirectionChange &&
+                    arrayDirectionPlanes(beams, arraySource).map(({ side, horizontal, vertical }) => (
+                        <group key={`array-direction-${side}`}>
+                            {[{ ...horizontal, rotation: [-Math.PI / 2, 0, 0] as [number, number, number] },
+                              { ...vertical, rotation: [0, vertical.rotationY, 0] as [number, number, number] }].map((plane, index) => (
+                                <mesh key={index} position={plane.position} rotation={plane.rotation}
+                                    onPointerOver={event => { event.stopPropagation(); setHoveredArraySide(side); }}
+                                    onPointerOut={() => setHoveredArraySide(current => current === side ? null : current)}
+                                    onClick={event => { event.stopPropagation(); onArrayDirectionChange(side); }}>
+                                    <planeGeometry args={plane.size} />
+                                    <meshBasicMaterial side={DoubleSide} color="#2b7fff" transparent depthWrite={false}
+                                        opacity={arrayDirection === side ? 0.42 : hoveredArraySide === side ? 0.3 : 0.14} />
+                                </mesh>
+                            ))}
+                        </group>
+                    ))}
                 {false
                     ? insertionMarkers.map((marker) => {
                           const selected =

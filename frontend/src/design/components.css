@@ -1290,6 +1290,16 @@ button.viewport-toolbar-btn:disabled {
         transform: translate(1.4px, -0.9px) rotate(12deg);
     }
 }
+@media (prefers-reduced-motion: no-preference) {
+    .viewport button:not(:disabled).is-icon-animating .lucide-layout-arrow-right {
+        animation: viewport-array 600ms ease-in-out;
+    }
+}
+@keyframes viewport-array {
+    0%, 100% { transform: translateX(0); }
+    35% { transform: translateX(2px); }
+    65% { transform: translateX(-1px); }
+}
 @keyframes viewport-redo {
     0%,
     100% {
@@ -2341,6 +2351,8 @@ fieldset {
     transition: color 160ms var(--hud-motion-ease), background-color 160ms var(--hud-motion-ease),
         border-color 160ms var(--hud-motion-ease);
 }
+.array-hud .beam-mode-option { height: 36px; }
+.array-hud .beam-mode-icon { width: 20px; height: 20px; }
 .manual-hud .beam-mode-option[data-active="true"] {
     color: var(--color-white);
     background: var(--accent);
@@ -2384,6 +2396,8 @@ fieldset {
     .beam-mode-option:hover .beam-mode-motion--in-left { transform: translateX(1.5px); }
     .beam-mode-option:hover .beam-mode-motion--in-right { transform: translateX(-1.5px); }
     .beam-mode-option:hover .beam-mode-motion--support { transform: translateY(-2px); }
+    .beam-mode-option:hover .array-motion--left { transform: translateX(-2px); }
+    .beam-mode-option:hover .array-motion--gap { transform: scaleX(1.2); }
 }
 @media (prefers-reduced-motion: reduce) {
     .beam-mode-option, .beam-mode-motion { transition: none; }
