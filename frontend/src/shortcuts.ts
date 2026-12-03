@@ -9,6 +9,7 @@ export const COMMANDS = [
     { id: "back", group: "Редактирование", name: "Действие: Назад", shortcut: "Ctrl+KeyZ" },
     { id: "forward", group: "Редактирование", name: "Действие: Вперёд", shortcut: "Ctrl+KeyY" },
     { id: "addBeam", group: "Редактирование", name: "Добавить брус", shortcut: "KeyA" },
+    { id: "arrayBeam", group: "Редактирование", name: "Массив брусьев", shortcut: "KeyM" },
     { id: "deleteBeam", group: "Редактирование", name: "Удалить брус", shortcut: "KeyD" },
     { id: "sectionBeam", group: "Редактирование", name: "Изменить сечение бруса", shortcut: "KeyC" },
     { id: "dimension", group: "Редактирование", name: "Изменить расстояние", shortcut: "KeyR" },

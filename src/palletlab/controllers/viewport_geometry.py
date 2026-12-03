@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from palletlab.core.models import DirectionResult, InsertionSlot, ManualBeamInput, PalletAxis, PalletResult
 from palletlab.core.validation import CalculationError
+
+DimensionAxis = PalletAxis | Literal["height"]
 
 
 @dataclass(frozen=True)
@@ -25,7 +28,7 @@ class PreviewBox:
 @dataclass(frozen=True)
 class EditableDimension:
     layer_id: str
-    axis: PalletAxis
+    axis: DimensionAxis
     index: int
     value: float
     start: tuple[float, float, float]
@@ -150,7 +153,10 @@ def editable_dimensions(
         if result.beams_3d and _needs_envelope_dimension(result, axis, handles):
             handles.append(_envelope_dimension(result, axis))
     handles.extend(_manual_beam_dimensions(result, manual_beams, handles))
-    return _arrange_base_dimensions(result, tuple(handles))
+    arranged = list(_arrange_base_dimensions(result, tuple(handles)))
+    if result.beams_3d and result.pallet_height > 0:
+        arranged.append(_height_dimension(result))
+    return tuple(arranged)
 
 
 def _deduplicate_structural_dimensions(dimensions: list[EditableDimension]) -> list[EditableDimension]:
@@ -187,6 +193,24 @@ def _envelope_dimension(result: PalletResult, axis: PalletAxis) -> EditableDimen
         start, end = (-offset, _display_y(result, 0.0), z), (-offset, _display_y(result, result.pallet_width), z)
     return EditableDimension(f"pallet-{axis}", axis, 0, result.pallet_length if axis == "length" else result.pallet_width,
                              start, end, editable=True)
+
+
+def _height_dimension(result: PalletResult) -> EditableDimension:
+    """Return a single read-only overall height dimension for the pallet."""
+    offset = max(50.0, result.pallet_width * 0.045)
+    x = result.pallet_length + offset
+    y = _display_y(result, 0.0)
+    return EditableDimension(
+        "pallet-height",
+        "height",
+        0,
+        result.pallet_height,
+        (x, y, 0.0),
+        (x, y, result.pallet_height),
+        editable=False,
+        start_extension=(result.pallet_length, y, 0.0),
+        end_extension=(result.pallet_length, y, result.pallet_height),
+    )
 
 
 def _needs_envelope_dimension(

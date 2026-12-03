@@ -1102,7 +1102,7 @@ def test_viewport_geometry_is_prepared_outside_the_3d_view():
     assert markers[0].slot is slot
     assert markers[0].preview.size == preview.size
     assert preview.size[0] == result.length_result.beam_width
-    assert {dimension.axis for dimension in dimensions} == {"length", "width"}
+    assert {dimension.axis for dimension in dimensions} == {"length", "width", "height"}
 
 
 def test_viewport_geometry_uses_actual_faces_after_a_section_change():
@@ -1118,3 +1118,23 @@ def test_viewport_geometry_uses_actual_faces_after_a_section_change():
     first_internal = next(item for item in dimensions if item.axis == "length" and item.index == 1)
     assert faces[1][0] == pytest.approx(length.beam_centers[1] - 40)
     assert first_internal.value == pytest.approx(faces[1][0] - faces[0][0])
+
+
+def test_overall_height_dimension_appears_once_for_multilayer_pallet():
+    controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
+    result = controller.calculate_layers([
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", LENGTH_INPUT),
+    ])
+    assert result is not None
+    dimensions = editable_dimensions(result)
+    height_dimensions = [item for item in dimensions if item.axis == "height"]
+    assert len(height_dimensions) == 1
+    height = height_dimensions[0]
+    assert height.layer_id == "pallet-height"
+    assert height.editable is False
+    assert height.value == pytest.approx(result.pallet_height)
+    assert height.start[2] == pytest.approx(0.0)
+    assert height.end[2] == pytest.approx(result.pallet_height)
+    assert errors == []

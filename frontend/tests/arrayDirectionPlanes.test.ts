@@ -17,6 +17,10 @@ test("planes span opposite X sides for beams oriented along Y", () => {
     assert.ok(positive.horizontal.position[0] > 1);
     assert.equal(positive.horizontal.size[1], 0.6);
     assert.equal(positive.vertical.rotationY, Math.PI / 2);
+    assert.deepEqual(negative.arrow.direction, [-1, 0, 0]);
+    assert.deepEqual(positive.arrow.direction, [1, 0, 0]);
+    assert.equal(negative.arrow.rotationY, Math.PI);
+    assert.equal(positive.arrow.rotationY, 0);
 });
 
 test("planes span opposite Y sides for beams oriented along X", () => {
@@ -26,4 +30,8 @@ test("planes span opposite Y sides for beams oriented along X", () => {
     assert.ok(positive.horizontal.position[2] > 0.6);
     assert.equal(positive.horizontal.size[0], 1);
     assert.equal(positive.vertical.rotationY, 0);
+    assert.deepEqual(negative.arrow.direction, [0, 0, -1]);
+    assert.deepEqual(positive.arrow.direction, [0, 0, 1]);
+    assert.equal(negative.arrow.rotationY, Math.PI / 2);
+    assert.equal(positive.arrow.rotationY, -Math.PI / 2);
 });
