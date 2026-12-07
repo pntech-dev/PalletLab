@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from collections import Counter
+import json
 import logging
 from math import isfinite
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 from palletlab.application.snapshots import project_snapshot
 from palletlab.controllers.pallet_controller import PalletController
@@ -449,6 +450,7 @@ class ApplicationService:
         parent_directory: object,
         include_assembly: object = True,
         include_export_model: object = False,
+        project_folder: object = None,
     ) -> dict[str, Any]:
         """Recalculate and export the current project through KOMPAS-3D.
 
@@ -464,6 +466,8 @@ class ApplicationService:
             return {"ok": False, "error": "Некорректный выбор модели экспорта."}
         if include_export_model and not include_assembly:
             return {"ok": False, "error": "Модель упаковки требует включённую модель поддона."}
+        if project_folder is not None and not isinstance(project_folder, str):
+            return {"ok": False, "error": "Некорректное имя подпапки проекта."}
         result, error = self._calculate_result(state)
         if error:
             return {"ok": False, "error": error}
@@ -479,13 +483,18 @@ class ApplicationService:
                     include_assembly,
                     step_model_path=step_model_path,
                     placement_matrix=placement_matrix,
+                    **({"project_folder": project_folder} if project_folder is not None else {}),
                 )
             else:
-                output = export_kompas_pallet(result, directory, state.material_id, include_assembly)
+                output = export_kompas_pallet(result, directory, state.material_id, include_assembly,
+                                              **({"project_folder": project_folder} if project_folder is not None else {}))
         except KompasExportError as exc:
             LOGGER.exception("cad.export_kompas.failed")
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, "output": str(output)}
+        response: dict[str, Any] = {"ok": True, "output": str(output)}
+        if project_folder is not None and include_export_model:
+            response["packagingOutput"] = str(Path(output).parent / "УЧ-Поддон")
+        return response
 
     def export_solidworks(
         self,
@@ -494,6 +503,8 @@ class ApplicationService:
         options: object,
         include_assembly: object = True,
         include_export_model: object = False,
+        on_warning: Callable[[str], None] | None = None,
+        project_folder: object = None,
     ) -> dict[str, Any]:
         """Recalculate and export the current project through SolidWorks."""
         state, directory, error = self._export_input(project, parent_directory)
@@ -505,6 +516,8 @@ class ApplicationService:
             return {"ok": False, "error": "Некорректный выбор модели экспорта."}
         if include_export_model and not include_assembly:
             return {"ok": False, "error": "Модель упаковки требует включённую модель поддона."}
+        if project_folder is not None and not isinstance(project_folder, str):
+            return {"ok": False, "error": "Некорректное имя подпапки проекта."}
         templates, material_library, material_name, error = _solidworks_options(options, include_assembly)
         if error:
             return {"ok": False, "error": error}
@@ -514,6 +527,16 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
+        class ExportWarnings(list[str]):
+            def append(self, message: str) -> None:
+                super().append(message)
+                if on_warning:
+                    try:
+                        on_warning(message)
+                    except Exception:
+                        LOGGER.exception("cad.export_warning.failed")
+
+        warnings: list[str] = ExportWarnings()
         try:
             if include_export_model:
                 output = export_solidworks_pallet(
@@ -524,8 +547,10 @@ class ApplicationService:
                     material_library,
                     material_name,
                     include_assembly=include_assembly,
+                    warnings=warnings,
                     step_model_path=step_model_path,
                     placement_matrix=placement_matrix,
+                    **({"project_folder": project_folder} if project_folder is not None else {}),
                 )
             else:
                 output = export_solidworks_pallet(
@@ -536,11 +561,21 @@ class ApplicationService:
                     material_library,
                     material_name,
                     include_assembly=include_assembly,
+                    warnings=warnings,
+                    **({"project_folder": project_folder} if project_folder is not None else {}),
                 )
         except SolidWorksExportError as exc:
             LOGGER.exception("cad.export_solidworks.failed")
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "output": str(output)}
+            message = str(exc)
+            if warnings and not message.startswith("Не удалось сохранить файлы в папку PDM:"):
+                message = f"Не удалось сохранить файлы в папку PDM: {message}"
+            return {"ok": False, "error": message, "warnings": warnings}
+        response: dict[str, Any] = {"ok": True, "output": str(output)}
+        if project_folder is not None and include_export_model:
+            response["packagingOutput"] = str(Path(output).parent / "УЧ-Поддон")
+        if warnings:
+            response["warnings"] = warnings
+        return response
 
     def create_drawings(
         self,
@@ -550,6 +585,7 @@ class ApplicationService:
         model_directory: object,
         template: object,
         include_export_model: object = False,
+        structured: object = False,
     ) -> dict[str, Any]:
         """Create native drawings from an existing web-exported CAD directory."""
         try:
@@ -563,6 +599,8 @@ class ApplicationService:
             return {"ok": False, "error": "Выберите состав чертежей."}
         if not isinstance(include_export_model, bool):
             return {"ok": False, "error": "Некорректный выбор модели чертежа."}
+        if not isinstance(structured, bool):
+            return {"ok": False, "error": "Некорректный формат папок экспорта."}
         if include_export_model and scopes[scope] is not DrawingScope.ASSEMBLY_ONLY:
             return {"ok": False, "error": "Упаковочный чертёж должен быть чертежом модели сборки."}
         if not isinstance(model_directory, str) or not Path(model_directory).is_dir():
@@ -580,9 +618,19 @@ class ApplicationService:
             if error or source_path is None:
                 return {"ok": False, "error": error or "Для модели экспорта не найдена исходная STEP-модель."}
             extension = ".SLDASM" if cad == "solidworks" else ".a3d"
-            model_path = Path(model_directory) / f"УЧ-Поддон{extension}"
+            package_directory = Path(model_directory).parent / "УЧ-Поддон" if structured else Path(model_directory)
+            model_path = package_directory / f"УЧ-Поддон{extension}"
+            manifest_path = Path(model_directory) / ".palletlab-models.json"
+            if cad == "solidworks" and manifest_path.is_file():
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    package_name = manifest.get("packaging")
+                    if isinstance(package_name, str) and Path(package_name).name == package_name:
+                        model_path = package_directory / package_name
+                except (OSError, ValueError, AttributeError):
+                    LOGGER.warning("Could not read exported model names", exc_info=True)
             if not model_path.is_file():
-                model_path = Path(model_directory) / f"Модель_экспорта{extension}"
+                model_path = package_directory / f"Модель_экспорта{extension}"
             specification_rows = packaging_specification_rows(
                 result,
                 source_path.name,
@@ -598,9 +646,11 @@ class ApplicationService:
                     result,
                     model_path,
                     specification_rows,
+                    **({"alongside_models": True} if structured else {}),
                 )
             else:
-                output = create(Path(model_directory), scopes[scope], template or None, result)
+                output = create(Path(model_directory), scopes[scope], template or None, result,
+                                **({"alongside_models": True} if structured else {}))
         except DrawingTemplateError as exc:
             return {"ok": False, "error": str(exc), "needsTemplate": True}
         except DrawingExportError as exc:
@@ -761,16 +811,28 @@ def _solidworks_options(
     assembly_template = value.get("assemblyTemplate")
     material_library = value.get("materialLibrary")
     material_name = value.get("materialName")
-    values = (part_template, material_library, material_name)
+    values = [
+        ("шаблон детали", part_template),
+        ("библиотека материалов", material_library),
+        ("материал", material_name),
+    ]
     if include_assembly:
-        values += (assembly_template,)
-    if any(not isinstance(item, str) or not item.strip() for item in values):
-        return None, None, None, "Выберите шаблоны и материал SolidWorks перед экспортом."
-    paths = [Path(part_template), Path(material_library)]
+        values.insert(1, ("шаблон сборки", assembly_template))
+    missing = [label for label, item in values if not isinstance(item, str) or not item.strip()]
+    if missing:
+        return None, None, None, (
+            "Не настроены параметры SolidWorks: " + ", ".join(missing)
+            + ". Укажите их в настройках CAD и чертежей."
+        )
+    paths = [("шаблон детали", Path(part_template)), ("библиотека материалов", Path(material_library))]
     if include_assembly:
-        paths.append(Path(assembly_template))
-    if any(not path.is_file() for path in paths):
-        return None, None, None, "Выбранный файл SolidWorks больше не существует."
+        paths.insert(1, ("шаблон сборки", Path(assembly_template)))
+    missing_files = [label for label, path in paths if not path.is_file()]
+    if missing_files:
+        return None, None, None, (
+            "Не найдены файлы SolidWorks: " + ", ".join(missing_files)
+            + ". Проверьте пути в настройках CAD и чертежей."
+        )
     return (
         (part_template, assembly_template if isinstance(assembly_template, str) and assembly_template.strip() else None),
         material_library,

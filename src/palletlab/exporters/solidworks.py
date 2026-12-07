@@ -14,7 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
 from xml.etree import ElementTree
 
 if TYPE_CHECKING:
@@ -90,6 +90,7 @@ def create_drawings(
     pallet_result: PalletResult | None = None,
     model_path: str | Path | None = None,
     specification_rows: tuple[SpecificationRow, ...] | None = None,
+    alongside_models: bool = False,
 ) -> Path:
     """Create associative SolidWorks drawings for the exported native models.
 
@@ -104,7 +105,7 @@ def create_drawings(
             raise DrawingExportError(f"Модель для чертежа не найдена: {selected_model}")
         models_to_draw = [selected_model]
         metadata = (
-            _write_packaging_drawing_metadata(directory, specification_rows)
+            _write_packaging_drawing_metadata(selected_model.parent if alongside_models else directory, specification_rows)
             if specification_rows is not None else None
         )
     else:
@@ -112,10 +113,18 @@ def create_drawings(
         if pallet_result and not metadata.is_file():
             metadata = _write_drawing_metadata(directory, pallet_result)
         models = sorted(model for model in directory.glob("*.SLDPRT") if not model.name.startswith("~$"))
+        manifest_path = directory / ".palletlab-models.json"
+        manifest = {}
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                LOGGER.warning("Could not read exported model names", exc_info=True)
         assembly = next(
             (
                 model for model in sorted(directory.glob("*.SLDASM"))
                 if not model.name.startswith("~$") and model.stem not in ("Модель_экспорта", "УЧ-Поддон")
+                and (not manifest.get("assembly") or model.name == manifest["assembly"])
             ),
             None,
         )
@@ -137,7 +146,7 @@ def create_drawings(
             raise DrawingExportError("Не удалось запустить SolidWorks.")
         sw.Visible = True
         template = _resolve_drawing_template(api, sw, configured_template)
-        drawings = directory / "Чертежи"
+        drawings = (Path(model_path).parent if model_path is not None else directory) if alongside_models else directory / "Чертежи"
         drawings.mkdir(exist_ok=True)
         for model in models_to_draw:
             _create_drawing_with_helper(
@@ -397,6 +406,8 @@ def export_pallet(
     include_assembly: bool = True,
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
+    warnings: list[str] | None = None,
+    project_folder: str | None = None,
 ) -> Path:
     """Create native parts and optionally an assembly; return the new folder."""
     if (step_model_path is None) != (placement_matrix is None):
@@ -408,6 +419,34 @@ def export_pallet(
     try:
         material = get_material(material_id)
         library = _validate_material_library(material_library, material_name)
+        from palletlab.exporters import pdm
+
+        name_for = None
+        vault_name = None
+        pdm_error = False
+        try:
+            vault_name = pdm.vault_for_path(parent_directory)
+            if vault_name:
+                serials = pdm.SerialNumbers(vault_name)
+                serial_error = False
+
+                def name_for(kind: str, original: str) -> str:
+                    nonlocal serial_error
+                    if serial_error:
+                        return original
+                    try:
+                        return serials.allocate(kind)
+                    except Exception:
+                        serial_error = True
+                        LOGGER.exception("pdm.serial_allocation.failed")
+                        if warnings is not None and not warnings:
+                            warnings.append("Не удалось получить код PDM. Оставшиеся файлы сохраняются с обычными именами.")
+                        return original
+        except Exception:
+            pdm_error = True
+            LOGGER.exception("pdm.connection.failed")
+            if warnings is not None:
+                warnings.append("Не удалось получить код PDM. Файлы сохраняются с обычными именами.")
         return _export(
             api,
             result,
@@ -419,6 +458,9 @@ def export_pallet(
             include_assembly,
             step_model_path,
             placement_matrix,
+            name_for,
+            bool(vault_name) or pdm_error,
+            project_folder,
         )
     except SolidWorksExportError:
         raise
@@ -482,6 +524,9 @@ def _export(
     include_assembly: bool = True,
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
+    name_for: Callable[[str, str], str] | None = None,
+    preserve_on_error: bool = False,
+    project_folder: str | None = None,
 ) -> Path:
     if (step_model_path is None) != (placement_matrix is None):
         raise SolidWorksExportError("Для модели экспорта нужны STEP-файл и матрица размещения.")
@@ -493,7 +538,12 @@ def _export(
     sw.Visible = True
     templates = _resolve_templates(api, sw, configured_templates, include_assembly)
     _ensure_material_library_is_configured(api, sw, material_library)
-    output = create_output_directory(parent_directory, result)
+    if project_folder is None:
+        output = create_output_directory(parent_directory, result)
+        packaging_directory = output
+    else:
+        from palletlab.exporters.layout import create_layout
+        output, packaging_directory = create_layout(parent_directory, project_folder, step_model_path is not None)
     try:
         groups: dict[tuple[str, float, float, float], list[Beam3D]] = defaultdict(list)
         for beam in result.beams_3d:
@@ -509,6 +559,8 @@ def _export(
             part_name_counts[filename_stem] = part_name_counts.get(filename_stem, 0) + 1
             if part_name_counts[filename_stem] > 1:
                 filename_stem += f"_{part_name_counts[filename_stem]}"
+            if name_for:
+                filename_stem = name_for("part", filename_stem)
             filename = output / f"{filename_stem}.SLDPRT"
             _create_beam(api, sw, templates.part, material, material_library, material_name, length, cross_width, size_z, filename)
             parts[key] = filename
@@ -516,12 +568,18 @@ def _export(
         if include_assembly:
             if templates.assembly is None:
                 raise SolidWorksExportError("Не настроен шаблон сборки SolidWorks.")
-            assembly_file = output / f"Поддон_{_format_number(result.pallet_length)}x{_format_number(result.pallet_width)}.SLDASM"
+            assembly_stem = f"Поддон_{_format_number(result.pallet_length)}x{_format_number(result.pallet_width)}"
+            if name_for:
+                assembly_stem = name_for("assembly", assembly_stem)
+            assembly_file = output / f"{assembly_stem}.SLDASM"
             _create_assembly(api, sw, templates.assembly, result, parts, assembly_file)
             _write_drawing_metadata(output, result)
             if step_model_path is not None:
                 if placement_matrix is None:
                     raise SolidWorksExportError("Для модели экспорта не задана матрица размещения STEP-модели.")
+                package_stem = name_for("assembly", "УЧ-Поддон") if name_for else "УЧ-Поддон"
+                if packaging_directory is None:
+                    raise SolidWorksExportError("Не создана папка упаковочной сборки.")
                 _create_export_assembly(
                     api,
                     sw,
@@ -530,10 +588,20 @@ def _export(
                     assembly_file,
                     Path(step_model_path),
                     placement_matrix,
-                    output / "УЧ-Поддон.SLDASM",
+                    packaging_directory / f"{package_stem}.SLDASM",
+                    name_for,
+                )
+                (output / ".palletlab-models.json").write_text(
+                    json.dumps({"assembly": assembly_file.name, "packaging": f"{package_stem}.SLDASM"}),
+                    encoding="utf-8",
                 )
         return output
-    except Exception:
+    except Exception as exc:
+        if preserve_on_error:
+            raise SolidWorksExportError(
+                f"Не удалось сохранить файлы в папку PDM: {exc}\n"
+                f"Частично созданные файлы оставлены в папке: {output}"
+            ) from exc
         shutil.rmtree(output, ignore_errors=True)
         raise
 
@@ -797,6 +865,7 @@ def _create_export_assembly(
     step_model_path: Path,
     placement_matrix: Sequence[Sequence[float]],
     filename: Path,
+    name_for: Callable[[str, str], str] | None = None,
 ) -> None:
     if not pallet_assembly.is_file():
         raise SolidWorksExportError(f"Модель поддона не найдена: {pallet_assembly}")
@@ -813,7 +882,10 @@ def _create_export_assembly(
     imported_part = model_directory / f"{step_model_path.stem}.SLDPRT"
     application = api["win32"].GetActiveObject("SldWorks.Application")
 
-    imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template)
+    if name_for:
+        imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template, name_for)
+    else:
+        imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template)
 
     _new_document(sw, template, filename.name)
     assembly = api["win32"].GetActiveObject("SldWorks.Application").ActiveDoc
@@ -846,6 +918,7 @@ def _create_export_assembly(
 def _import_step_model(
     api: dict[str, object], application, step_path: Path, imported_part: Path, part_template: Path,
     assembly_template: Path,
+    name_for: Callable[[str, str], str] | None = None,
 ) -> Path:
     """Import a neutral STEP file with SolidWorks' translator and save it natively."""
     template_preference = api["const"]["user_preferences"].swDefaultTemplatePart
@@ -911,6 +984,8 @@ def _import_step_model(
         document_type = imported.GetType()
         if document_type not in (1, 2):
             raise SolidWorksExportError(f"SolidWorks вернул неподдерживаемый тип STEP-модели: {document_type}.")
+        if name_for:
+            imported_part = imported_part.with_name(name_for("assembly" if document_type == 2 else "part", imported_part.stem) + ".SLDPRT")
         native_model = imported_part.with_suffix(".SLDASM") if document_type == 2 else imported_part
         _save(api, imported, native_model)
         return native_model

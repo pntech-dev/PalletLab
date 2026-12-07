@@ -3355,6 +3355,19 @@ button.ui-update-check-button.is-found .ui-update-icon--found {
     gap: var(--space-4);
     min-width: 0;
 }
+.export-subfolder {
+    display: grid;
+    gap: var(--space-2);
+    width: 100%;
+}
+.export-subfolder-name {
+    display: grid;
+    gap: var(--space-1);
+    width: 100%;
+    color: var(--text-muted);
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-ui);
+}
 .export-options legend {
     padding: 0;
     margin-bottom: var(--space-1);

@@ -88,6 +88,24 @@ def test_export_uses_russian_names_for_kompas_part_and_assembly_files(tmp_path, 
     assert " " not in created_assemblies[0].name
 
 
+def test_kompas_packaging_uses_the_separate_directory(tmp_path, monkeypatch):
+    from palletlab.exporters import kompas
+
+    pallet = tmp_path / "Поддон"
+    package = tmp_path / "УЧ-Поддон"
+    pallet.mkdir()
+    package.mkdir()
+    paths = []
+    monkeypatch.setattr(kompas, "_create_beam", lambda *_: None)
+    monkeypatch.setattr(kompas, "_create_assembly", lambda *_: None)
+    monkeypatch.setattr(kompas, "_write_drawing_metadata", lambda *_: None)
+    monkeypatch.setattr(kompas, "_create_export_assembly", lambda *args: paths.append((args[2], args[5])))
+    api = {"Dispatch": lambda _: SimpleNamespace(Visible=False), "constants3d": object()}
+    _export(api, _result(), pallet, get_material("pine"), True, tmp_path / "model.step", ((1,),), package)
+    assert paths[0][0].parent == pallet
+    assert paths[0][1] == package / "УЧ-Поддон.a3d"
+
+
 def test_kompas_export_can_create_parts_without_an_assembly(tmp_path, monkeypatch):
     from palletlab.exporters import kompas
 

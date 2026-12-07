@@ -91,6 +91,7 @@ def create_drawings(
     pallet_result: PalletResult | None = None,
     model_path: str | Path | None = None,
     specification_rows: tuple[SpecificationRow, ...] | None = None,
+    alongside_models: bool = False,
 ) -> Path:
     """Create KOMPAS associative standard views from native models."""
     directory = Path(model_directory)
@@ -122,7 +123,7 @@ def create_drawings(
         api["pythoncom"].CoInitialize()
         kompas = api["Dispatch"]("KOMPAS.Application.5")
         kompas.Visible = True
-        drawings = directory / "Чертежи"
+        drawings = (Path(model_path).parent if model_path is not None else directory) if alongside_models else directory / "Чертежи"
         drawings.mkdir(exist_ok=True)
         for model in models:
             _create_drawing(
@@ -528,6 +529,7 @@ def export_pallet(
     include_assembly: bool = True,
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
+    project_folder: str | None = None,
 ) -> Path:
     """Create KOMPAS M3D parts and optionally an A3D assembly."""
     if (step_model_path is None) != (placement_matrix is None):
@@ -535,12 +537,21 @@ def export_pallet(
     if step_model_path is not None and not include_assembly:
         raise KompasExportError("Модель упаковки требует включённую модель поддона.")
     api = _load_kompas_api()
-    output = create_output_directory(parent_directory, result)
+    if project_folder is None:
+        output = create_output_directory(parent_directory, result)
+        packaging_directory = output
+    else:
+        from palletlab.exporters.layout import create_layout
+        try:
+            output, packaging_directory = create_layout(parent_directory, project_folder, step_model_path is not None)
+        except (OSError, ValueError) as exc:
+            raise KompasExportError(str(exc)) from exc
     api["pythoncom"].CoInitialize()
     try:
-        return _export(
-            api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix
-        )
+        if project_folder is None:
+            return _export(api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix)
+        return _export(api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix,
+                       packaging_directory)
     except Exception as exc:
         shutil.rmtree(output, ignore_errors=True)
         raise KompasExportError(str(exc)) from exc
@@ -573,6 +584,7 @@ def _export(
     include_assembly: bool = True,
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
+    packaging_directory: Path | None = None,
 ) -> Path:
     if (step_model_path is None) != (placement_matrix is None):
         raise KompasExportError("Для модели экспорта нужны STEP-файл и матрица размещения.")
@@ -616,7 +628,7 @@ def _export(
                 assembly_file,
                 Path(step_model_path),
                 placement_matrix,
-                output / "УЧ-Поддон.a3d",
+                (packaging_directory or output) / "УЧ-Поддон.a3d",
             )
     return output
 

@@ -459,7 +459,7 @@ def test_solidworks_export_passes_explicit_web_resources(tmp_path, monkeypatch) 
     output = tmp_path / "pallet"
     captured = {}
 
-    def export(result, parent, templates, material_id, material_library, material_name, include_assembly):
+    def export(result, parent, templates, material_id, material_library, material_name, include_assembly, warnings):
         captured.update(
             result=result,
             parent=parent,
@@ -533,6 +533,7 @@ def test_solidworks_export_includes_the_saved_step_model_in_the_export_assembly(
     assert response == {"ok": True, "output": str(tmp_path / "export")}
     assert captured["kwargs"] == {
         "include_assembly": True,
+        "warnings": [],
         "step_model_path": tmp_path / "equipment.step",
         "placement_matrix": tuple(tuple(row) for row in matrix),
     }
@@ -546,7 +547,7 @@ def test_solidworks_parts_only_export_does_not_require_assembly_template(tmp_pat
     library.touch()
     captured = {}
 
-    def export(_result, _parent, templates, _material_id, _material_library, _material_name, include_assembly):
+    def export(_result, _parent, templates, _material_id, _material_library, _material_name, include_assembly, warnings):
         captured.update(templates=templates, include_assembly=include_assembly)
         return tmp_path / "pallet"
 
@@ -577,8 +578,25 @@ def test_solidworks_export_rejects_missing_web_resources(tmp_path) -> None:
 
     assert response == {
         "ok": False,
-        "error": "Выберите шаблоны и материал SolidWorks перед экспортом.",
+        "error": "Не настроены параметры SolidWorks: шаблон детали, шаблон сборки, библиотека материалов, материал. "
+                 "Укажите их в настройках CAD и чертежей.",
     }
+
+
+def test_solidworks_export_identifies_missing_template_file(tmp_path) -> None:
+    from palletlab.application.service import _solidworks_options
+
+    library = tmp_path / "materials.sldmat"
+    library.touch()
+    _, _, _, error = _solidworks_options({
+        "partTemplate": str(tmp_path / "missing.prtdot"),
+        "assemblyTemplate": "",
+        "materialLibrary": str(library),
+        "materialName": "Pine",
+    }, include_assembly=False)
+
+    assert error == ("Не найдены файлы SolidWorks: шаблон детали. "
+                     "Проверьте пути в настройках CAD и чертежей.")
 
 
 def test_create_solidworks_drawings_uses_the_current_calculation(tmp_path, monkeypatch) -> None:
@@ -645,6 +663,29 @@ def test_create_packaging_drawing_targets_the_export_assembly(tmp_path, monkeypa
     assert rows[-1].quantity == 1
     assert rows[0].name == "Поддон"
     assert len(rows) == 2 and rows[0].quantity == 1
+
+
+def test_structured_packaging_drawing_uses_sibling_pdm_model(tmp_path, monkeypatch) -> None:
+    service = ApplicationService()
+    project = service.default_project()
+    project["step_model"] = {
+        "source": str(tmp_path / "equipment.step"), "transform": list(range(16)), "starts": [0, 0],
+        "placement_matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    }
+    pallet = tmp_path / "Поддон"
+    package = tmp_path / "УЧ-Поддон"
+    pallet.mkdir()
+    package.mkdir()
+    (package / "100.SLDASM").touch()
+    (pallet / ".palletlab-models.json").write_text('{"packaging":"100.SLDASM"}', encoding="utf-8")
+    captured = {}
+    def create(*args, **kwargs):
+        captured.update(model=args[4], kwargs=kwargs)
+        return package
+    monkeypatch.setattr("palletlab.application.service.create_solidworks_drawings", create)
+    response = service.create_drawings(project, "solidworks", "assembly", str(pallet), None, True, True)
+    assert response["ok"]
+    assert captured == {"model": package / "100.SLDASM", "kwargs": {"alongside_models": True}}
 
 
 def test_create_drawings_rejects_invalid_web_options(tmp_path) -> None:

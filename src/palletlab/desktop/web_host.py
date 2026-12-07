@@ -308,6 +308,17 @@ class WebApplicationApi:
         directory = self._choose_directory("Выберите папку для сохранения CAD-экспорта")
         return {"ok": False, "cancelled": True} if directory is None else {"ok": True, "path": directory}
 
+    def solidworks_pdm_path(self, directory: object) -> dict[str, Any]:
+        if not isinstance(directory, str) or not Path(directory).is_dir():
+            return {"ok": False, "error": "Папка экспорта не найдена."}
+        from palletlab.exporters.pdm import vault_for_path
+
+        try:
+            return {"ok": True, "isPdm": bool(vault_for_path(directory))}
+        except Exception:
+            logging.getLogger(__name__).exception("pdm.path_check.failed")
+            return {"ok": False, "error": "Не удалось определить, относится ли папка к PDM."}
+
     @log_operation("cad.export_kompas")
     def export_kompas(
         self,
@@ -315,6 +326,7 @@ class WebApplicationApi:
         include_assembly: object = True,
         parent_directory: object = None,
         include_export_model: object = False,
+        project_folder: object = None,
     ) -> dict[str, Any]:
         directory = parent_directory
         if directory is None:
@@ -322,7 +334,9 @@ class WebApplicationApi:
         if directory is None:
             return {"ok": False, "cancelled": True}
         service = ApplicationService()
-        return service.export_kompas(project, directory, include_assembly, include_export_model)
+        if project_folder is None:
+            return service.export_kompas(project, directory, include_assembly, include_export_model)
+        return service.export_kompas(project, directory, include_assembly, include_export_model, project_folder)
 
     def discover_cad_templates(self, current: object) -> dict[str, Any]:
         return {"ok": True, **discover_solidworks_paths(current)}
@@ -360,6 +374,7 @@ class WebApplicationApi:
         include_assembly: object = True,
         parent_directory: object = None,
         include_export_model: object = False,
+        project_folder: object = None,
     ) -> dict[str, Any]:
         directory = parent_directory
         if directory is None:
@@ -367,7 +382,24 @@ class WebApplicationApi:
         if directory is None:
             return {"ok": False, "cancelled": True}
         service = ApplicationService()
-        return service.export_solidworks(project, directory, options, include_assembly, include_export_model)
+        notified = False
+        def notify_warning(message: str) -> None:
+            nonlocal notified
+            if self._window is not None:
+                payload = json.dumps(message, ensure_ascii=True)
+                self._window.evaluate_js(
+                    f"window.dispatchEvent(new CustomEvent('palletlab:pdm-warning', {{detail: {payload}}}))"
+                )
+                notified = True
+
+        if self._window is None:
+            return service.export_solidworks(project, directory, options, include_assembly, include_export_model,
+                                             **({"project_folder": project_folder} if project_folder is not None else {}))
+        response = service.export_solidworks(
+            project, directory, options, include_assembly, include_export_model, on_warning=notify_warning,
+            **({"project_folder": project_folder} if project_folder is not None else {})
+        )
+        return {**response, "warningsNotified": notified}
 
     def select_drawing_template(self, cad: object) -> dict[str, Any]:
         if cad not in {"solidworks", "kompas"}:
@@ -395,6 +427,7 @@ class WebApplicationApi:
         template: object,
         model_directory: object = None,
         include_export_model: object = False,
+        structured: object = False,
     ) -> dict[str, Any]:
         if model_directory is None:
             directory = self._choose_directory("Выберите папку экспорта с CAD-моделями")
@@ -410,7 +443,8 @@ class WebApplicationApi:
             template = options.get("drawingTemplate") if options else None
         if cad == "kompas":
             template = None
-        response = service.create_drawings(project, cad, scope, directory, template, include_export_model)
+        response = service.create_drawings(project, cad, scope, directory, template, include_export_model,
+                                           **({"structured": structured} if structured else {}))
         if not response.get("needsTemplate"):
             return response
 

@@ -327,6 +327,10 @@ type CommandResponse = {
     cancelled?: boolean;
     error?: string;
     output?: string;
+    packagingOutput?: string;
+    warnings?: string[];
+    warningsNotified?: boolean;
+    isPdm?: boolean;
 };
 export type UpdateStatus = {
     state:
@@ -533,6 +537,7 @@ declare global {
                     includeAssembly?: boolean,
                     parentDirectory?: string,
                     includeExportModel?: boolean,
+                    projectFolder?: string,
                 ) => Promise<CommandResponse>;
                 select_solidworks_template: (
                     kind: "part" | "assembly" | "drawing",
@@ -548,7 +553,9 @@ declare global {
                     includeAssembly?: boolean,
                     parentDirectory?: string,
                     includeExportModel?: boolean,
+                    projectFolder?: string,
                 ) => Promise<CommandResponse>;
+                solidworks_pdm_path: (directory: string) => Promise<CommandResponse>;
                 create_drawings: (
                     project: Project,
                     cad: DrawingCad,
@@ -556,6 +563,7 @@ declare global {
                     template: string | null,
                     modelDirectory?: string,
                     includeExportModel?: boolean,
+                    structured?: boolean,
                 ) => Promise<CommandResponse>;
                 import_step_model: () => Promise<StepImportOperation>;
                 restore_step_model: (
@@ -585,6 +593,14 @@ declare global {
 
 export function App() {
     useEffect(() => installIconHoverAnimations(), []);
+    useEffect(() => {
+        const notify = (event: Event) => {
+            const message = (event as CustomEvent<unknown>).detail;
+            if (typeof message === "string") toast("warning", "Экспорт SolidWorks", message);
+        };
+        window.addEventListener("palletlab:pdm-warning", notify);
+        return () => window.removeEventListener("palletlab:pdm-warning", notify);
+    }, []);
     const [status, setStatus] = useState<ApplicationStatus | null>(null);
     const [guideOpen, setGuideOpen] = useState(false);
     const [startupOpen, setStartupOpen] = useState(true);
@@ -920,6 +936,7 @@ export function App() {
             setViewportTransition("none");
             return;
         }
+
         const workspace = workspaceRef.current;
         const viewport =
             workspace?.querySelector<HTMLElement>(".viewport") ?? null;
@@ -1203,6 +1220,8 @@ export function App() {
     const [exportCadSystem, setExportCadSystem] =
         useState<DrawingCad>("solidworks");
     const [exportDirectory, setExportDirectory] = useState("");
+    const [createProjectFolder, setCreateProjectFolder] = useState(true);
+    const [exportFolderName, setExportFolderName] = useState("");
     const [exportDirectoryError, setExportDirectoryError] = useState<
         string | null
     >(null);
@@ -2132,6 +2151,9 @@ export function App() {
 
     function openExportSetup() {
         setExportDirectory(settings.exportDirectory);
+        const size = calculation?.snapshot?.pallet?.size;
+        const cadName = exportCadSystem === "solidworks" ? "SolidWorks" : "КОМПАС";
+        setExportFolderName(size ? `Поддон_${cadName}_${size.length}x${size.width}` : `Поддон_${cadName}`);
         setExportDirectoryError(null);
         setExportSetupOpen(true);
     }
@@ -2194,6 +2216,10 @@ export function App() {
             setExportDirectoryError("Укажите папку для сохранения экспорта.");
             return;
         }
+        if (createProjectFolder && !exportFolderName.trim()) {
+            setExportDirectoryError("Укажите имя подпапки проекта.");
+            return;
+        }
         const cad = exportCadSystem;
         const options = solidWorksOptions;
         if (
@@ -2210,6 +2236,19 @@ export function App() {
             setSettingsInitialSection("cad");
             setSettingsOpen(true);
             return;
+        }
+
+        if (cad === "solidworks") {
+            try {
+                const pdm = await api.solidworks_pdm_path(exportDirectory.trim());
+                if (!pdm.ok) {
+                    toast("warning", "Не удалось проверить папку PDM", pdm.error);
+                } else if (!pdm.isPdm) {
+                    toast("warning", "Папка находится SolidWorks PDM", "Файлы будут сохранены с обычными именами.");
+                }
+            } catch {
+                toast("warning", "Не удалось проверить папку SolidWorks PDM", "Файлы могут быть сохранены с обычными именами.");
+            }
         }
 
         setExportSetupOpen(false);
@@ -2230,6 +2269,7 @@ export function App() {
                     includePalletModel,
                     exportDirectory.trim(),
                     includeExportModel,
+                    createProjectFolder ? exportFolderName.trim() : "",
                 );
             } else if (options) {
                 models = await api.export_solidworks(
@@ -2238,11 +2278,15 @@ export function App() {
                     includePalletModel,
                     exportDirectory.trim(),
                     includeExportModel,
+                    createProjectFolder ? exportFolderName.trim() : "",
                 );
             } else {
                 throw new Error("Сначала настройте экспорт SolidWorks.");
             }
             if (models.cancelled) { toast("info", "Экспорт отменён"); return; }
+            if (!models.warningsNotified) {
+                for (const warning of models.warnings ?? []) toast("warning", "Экспорт SolidWorks", warning);
+            }
             if (!models.ok || !models.output) {
                 toast("error", "Не удалось выполнить экспорт", models.error);
                 setExportResult({
@@ -2292,6 +2336,7 @@ export function App() {
                         : null,
                     models.output,
                     job.exportModel,
+                    true,
                 );
                 if (exportCancelRequested.current) {
                     toast("warning", "Экспорт прерван", "Модели уже сохранены. Путь указан в окне результата.");
@@ -2318,7 +2363,9 @@ export function App() {
                 target,
                 ok: true,
                 message:
-                    drawingsOutput && drawingsOutput !== models.output
+                    models.packagingOutput
+                        ? `Поддон сохранён в папке:\n${models.output}\n\nУпаковка сохранена в папке:\n${models.packagingOutput}`
+                        : drawingsOutput && drawingsOutput !== models.output
                         ? `Модели сохранены в папке:\n${models.output}\n\nЧертежи сохранены в папке:\n${drawingsOutput}`
                         : `Папка экспорта сохранена тут:\n${models.output}`,
             });
@@ -6490,6 +6537,21 @@ export function App() {
                                           {exportDirectoryError}
                                       </p>
                                   ) : null}
+                                  <div className="export-subfolder">
+                                      <label className="export-checkbox">
+                                          <Checkbox checked={createProjectFolder} onChange={(event) => setCreateProjectFolder(event.target.checked)} />
+                                          Создать подпапку проекта
+                                      </label>
+                                      {createProjectFolder ? (
+                                          <label className="file-field export-subfolder-name">
+                                              Имя подпапки проекта
+                                              <input type="text" value={exportFolderName} onChange={(event) => {
+                                                  setExportFolderName(event.target.value);
+                                                  setExportDirectoryError(null);
+                                              }} />
+                                          </label>
+                                      ) : null}
+                                  </div>
                                   <footer className="modal-actions">
                                       <Button
                                           variant="secondary"

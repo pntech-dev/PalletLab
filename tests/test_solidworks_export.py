@@ -85,6 +85,71 @@ def test_export_uses_russian_names_for_solidworks_parts_and_assembly(tmp_path, m
     assert " " not in created_assemblies[0].name
 
 
+def test_export_uses_pdm_codes_for_parts_and_assembly(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+
+    parts, assemblies = [], []
+    monkeypatch.setattr(solidworks, "_resolve_templates", lambda *_: SimpleNamespace(part=tmp_path, assembly=tmp_path))
+    monkeypatch.setattr(solidworks, "_ensure_material_library_is_configured", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_beam", lambda *args: parts.append(args[-1]))
+    monkeypatch.setattr(solidworks, "_create_assembly", lambda *args: assemblies.append((args[-2], args[-1])))
+    counter = iter(range(20001, 21000))
+    def names(kind, _):
+        return "10001" if kind == "assembly" else str(next(counter))
+    solidworks._export({"SldWorks": lambda: SimpleNamespace()}, _result(), tmp_path, (None, None),
+                       get_material("pine"), tmp_path, "Сосна", name_for=names)
+    assert parts and all(path.stem.isdigit() and path.suffix == ".SLDPRT" for path in parts)
+    assert assemblies[0][1].name == "10001.SLDASM"
+    assert set(assemblies[0][0].values()) == set(parts)
+
+
+def test_structured_export_places_packaging_in_separate_folder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+
+    monkeypatch.setattr(solidworks, "_resolve_templates", lambda *_: SimpleNamespace(part=tmp_path, assembly=tmp_path))
+    monkeypatch.setattr(solidworks, "_ensure_material_library_is_configured", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_beam", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_assembly", lambda *_: None)
+    packages = []
+    monkeypatch.setattr(solidworks, "_create_export_assembly", lambda *args: packages.append((args[4], args[7])))
+    output = solidworks._export(
+        {"SldWorks": lambda: SimpleNamespace()}, _result(), tmp_path, (None, None), get_material("pine"),
+        tmp_path, "Сосна", step_model_path=tmp_path / "model.step", placement_matrix=((1,),), project_folder="Проект",
+    )
+    assert output == tmp_path / "Проект" / "Поддон"
+    assert packages[0][0].parent == output
+    assert packages[0][1].parent == tmp_path / "Проект" / "УЧ-Поддон"
+
+
+def test_pdm_number_failure_falls_back_to_original_names(tmp_path, monkeypatch):
+    from palletlab.exporters import pdm, solidworks
+
+    class Com:
+        def CoInitialize(self): pass
+        def CoUninitialize(self): pass
+
+    class Serial:
+        def allocate(self, _kind):
+            raise RuntimeError("PDM unavailable")
+
+    monkeypatch.setattr(solidworks, "_load_solidworks_api", lambda: {"pythoncom": Com()})
+    monkeypatch.setattr(solidworks, "_validate_material_library", lambda *_: tmp_path)
+    monkeypatch.setattr(pdm, "vault_for_path", lambda _: "vault")
+    monkeypatch.setattr(pdm, "SerialNumbers", lambda _: Serial())
+    captured = {}
+    def fake_export(*args):
+        naming = args[-3]
+        captured["names"] = [naming("part", "Доска"), naming("assembly", "Поддон")]
+        return tmp_path
+    monkeypatch.setattr(solidworks, "_export", fake_export)
+    warnings = []
+    assert solidworks.export_pallet(_result(), tmp_path, material_library=tmp_path, material_name="Pine", warnings=warnings) == tmp_path
+    assert captured["names"] == ["Доска", "Поддон"]
+    assert len(warnings) == 1
+
+
 def test_drawing_preserves_exported_assembly_metadata(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from palletlab.exporters import solidworks
@@ -138,6 +203,46 @@ def test_packaging_drawing_targets_explicit_assembly_and_uses_its_specification(
     assert captured[0][1] == assembly
     assert payload["specification"][0]["name"] == "Поддон"
     assert "pallet" not in payload
+
+
+def test_pdm_assembly_drawing_uses_manifest_when_multiple_assemblies_exist(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+    from palletlab.exporters.drawings import DrawingScope
+
+    (tmp_path / "100.SLDASM").touch()
+    (tmp_path / "200.SLDASM").touch()
+    (tmp_path / ".palletlab-models.json").write_text(
+        '{"assembly":"200.SLDASM","packaging":"100.SLDASM"}', encoding="utf-8"
+    )
+    captured = []
+    monkeypatch.setattr(solidworks, "_load_solidworks_api", lambda: {
+        "pythoncom": SimpleNamespace(CoInitialize=lambda: None, CoUninitialize=lambda: None),
+        "SldWorks": lambda: SimpleNamespace(Visible=False),
+    })
+    monkeypatch.setattr(solidworks, "_resolve_drawing_template", lambda *_: tmp_path / "drawing.drwdot")
+    monkeypatch.setattr(solidworks, "_create_drawing_with_helper", lambda *args: captured.append(args))
+    solidworks.create_drawings(tmp_path, DrawingScope.ASSEMBLY_ONLY)
+    assert captured[0][1].name == "200.SLDASM"
+    assert captured[0][2].name == "200.SLDDRW"
+
+
+def test_drawings_can_be_saved_beside_models(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+    from palletlab.exporters.drawings import DrawingScope
+
+    (tmp_path / "200.SLDASM").touch()
+    captured = []
+    monkeypatch.setattr(solidworks, "_load_solidworks_api", lambda: {
+        "pythoncom": SimpleNamespace(CoInitialize=lambda: None, CoUninitialize=lambda: None),
+        "SldWorks": lambda: SimpleNamespace(Visible=False),
+    })
+    monkeypatch.setattr(solidworks, "_resolve_drawing_template", lambda *_: tmp_path / "drawing.drwdot")
+    monkeypatch.setattr(solidworks, "_create_drawing_with_helper", lambda *args: captured.append(args))
+    assert solidworks.create_drawings(tmp_path, DrawingScope.ASSEMBLY_ONLY, alongside_models=True) == tmp_path
+    assert captured[0][2] == tmp_path / "200.SLDDRW"
+    assert not (tmp_path / "Чертежи").exists()
 
 
 def test_step_component_transform_maps_pallet_coordinates_to_solidworks_axes():
