@@ -11,6 +11,7 @@ import {
     WandSparkles,
     Keyboard,
     Database,
+    PenTool,
 } from "lucide-react";
 import { SegmentedControl } from "./design/SegmentedControl";
 import { Button } from "./design/Button";
@@ -28,7 +29,7 @@ import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, shortcutFromEvent, type Co
 import type { AppSettings } from "./appSettings";
 import type { SolidWorksOptions, UpdateStatus } from "./App";
 
-type Section = "general" | "view" | "cad" | "hotkeys" | "storage" | "about";
+type Section = "general" | "view" | "cad" | "drawings" | "hotkeys" | "storage" | "about";
 
 const SECTIONS: { id: Section; title: string; description: string }[] = [
     {
@@ -43,9 +44,10 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
     },
     {
         id: "cad",
-        title: "CAD и чертежи",
+        title: "Параметры CAD",
         description: "Шаблоны файлов для экспорта поддона и его деталей",
     },
+    { id: "drawings", title: "Параметры чертежей", description: "Настройка информации и параметров на создаваемых чертежах" },
     { id: "hotkeys", title: "Горячие клавиши", description: "Настройте сочетания для быстрых действий" },
     { id: "storage", title: "Память и кеш", description: "Использование дискового пространства и размер кеша моделей" },
     {
@@ -54,12 +56,29 @@ const SECTIONS: { id: Section; title: string; description: string }[] = [
         description: "Pallet Lab — приложение для проектирования поддонов",
     },
 ];
-const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, hotkeys: Keyboard, storage: Database, about: Info };
+const SECTION_ICONS = { general: Settings, view: Angle, cad: Box, drawings: PenTool, hotkeys: Keyboard, storage: Database, about: Info };
 
 function formatStorage(bytes: number): string {
     if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} КБ`;
     if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} МБ`;
     return `${(bytes / 1_000_000_000).toFixed(2)} ГБ`;
+}
+
+function DrawingRequirementsField({ label, value, onChange }: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+}) {
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    return (
+        <label className="drawing-requirements-field">
+            <span>{label}</span>
+            <span className="drawing-requirements-input">
+                <textarea ref={textareaRef} value={value} onChange={(event) => onChange(event.target.value)} />
+                <Scrollbar targetRef={textareaRef} orientation="vertical" ariaLabel={`Прокрутка: ${label}`} />
+            </span>
+        </label>
+    );
 }
 
 export function SettingsDialog({
@@ -1004,6 +1023,22 @@ export function SettingsDialog({
                                     </section>
                                 </div>
                             )}
+                            {active === "drawings" && (
+                                <div className="settings-standard-groups drawing-settings">
+                                    <section className="settings-group">
+                                        <h4>Спецификация</h4>
+                                        <label className="settings-check"><Checkbox checked={draft.drawingSpecification} onChange={(event) => setDraft({ ...draft, drawingSpecification: event.target.checked })} /> Создавать таблицу спецификации на чертежах</label>
+                                    </section>
+                                    <section className="settings-group">
+                                        <h4>Технические требования</h4>
+                                        <label className="settings-check"><Checkbox checked={draft.drawingRequirements} onChange={(event) => setDraft({ ...draft, drawingRequirements: event.target.checked })} /> Указывать технические требования на чертежах</label>
+                                        <div className="drawing-requirements-fields">
+                                            <DrawingRequirementsField label="Требования деталей" value={draft.partRequirements} onChange={(partRequirements) => setDraft({ ...draft, partRequirements })} />
+                                            <DrawingRequirementsField label="Требования сборок" value={draft.assemblyRequirements} onChange={(assemblyRequirements) => setDraft({ ...draft, assemblyRequirements })} />
+                                        </div>
+                                    </section>
+                                </div>
+                            )}
                             {active === "cad" && (
                                 <div className="settings-standard-groups settings-cad-groups">
                                     <section
@@ -1623,7 +1658,7 @@ export function SettingsDialog({
                             ariaLabel="Прокрутка раздела настроек"
                         />
                     </div>
-                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)" : active === "storage" ? "Очистка кеша и лог-файлов не удаляет ваши проекты" : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам"}</p>
+                    <p className="settings-default-hint settings-fixed-hint"><Info size={16} aria-hidden="true" />{active === "hotkeys" ? "Для подтверждения действий используется Enter (нельзя переназначить)" : active === "storage" ? "Очистка кеша и лог-файлов не удаляет ваши проекты" : active === "drawings" ? "Настройки применяются при следующем создании чертежей" : "Все изменённые параметры «по умолчанию» будут применяться к новым проектам"}</p>
                     </div>
                 </div>
                 <footer className="modal-actions settings-footer">

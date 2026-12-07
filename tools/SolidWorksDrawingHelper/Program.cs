@@ -64,6 +64,9 @@ try
     var pallet = args.Length == 4
         ? JsonSerializer.Deserialize<PalletDrawingData>(File.ReadAllText(args[3]), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
         : null;
+    var drawingSettings = pallet?.DrawingSettings;
+    hasTechnicalRequirements = hasTechnicalRequirements && (drawingSettings?.DrawingRequirements ?? true)
+        && !string.IsNullOrWhiteSpace(hasAssemblyRequirements ? (drawingSettings?.AssemblyRequirements ?? AssemblyTechnicalRequirements) : (drawingSettings?.PartRequirements ?? PartTechnicalRequirements));
     var drawingTemplate = Path.GetFullPath(args[0]);
     // NewDocument's paper-size argument can replace the sheet setup stored in
     // the template. Read all three values from the selected .drwdot instead.
@@ -106,12 +109,15 @@ try
         AddOverallDimensions(drawing, pallet.Pallet, palletViewLayout);
     if (hasAssemblyRequirements)
     {
-        AddAssemblySpecification(drawing, drawingModel, pallet?.Specification);
-        AddAssemblyTechnicalRequirements(drawing, drawingModel);
+        if (drawingSettings?.DrawingSpecification ?? true)
+            AddAssemblySpecification(drawing, drawingModel, pallet?.Specification);
+        if (hasTechnicalRequirements)
+            AddTechnicalRequirements(drawing, drawingModel, drawingSettings?.AssemblyRequirements ?? AssemblyTechnicalRequirements);
     }
     else if (hasPartRequirements)
     {
-        AddPartTechnicalRequirements(drawing, drawingModel);
+        if (hasTechnicalRequirements)
+            AddTechnicalRequirements(drawing, drawingModel, drawingSettings?.PartRequirements ?? PartTechnicalRequirements);
     }
     if (pallet?.Pallet is not null)
         AddPalletPlanSheet(drawing, drawingModel, model, modelPath, drawingTemplate);
@@ -802,6 +808,15 @@ sealed class PalletDrawingData
 {
     public PalletEnvelope? Pallet { get; init; }
     public SpecificationRow[]? Specification { get; init; }
+    public DrawingSettings? DrawingSettings { get; init; }
+}
+
+sealed class DrawingSettings
+{
+    public bool DrawingSpecification { get; init; } = true;
+    public bool DrawingRequirements { get; init; } = true;
+    public string? PartRequirements { get; init; }
+    public string? AssemblyRequirements { get; init; }
 }
 
 sealed class SpecificationRow

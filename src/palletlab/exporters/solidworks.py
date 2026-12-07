@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import TYPE_CHECKING, Sequence
 from xml.etree import ElementTree
 
@@ -90,6 +91,7 @@ def create_drawings(
     pallet_result: PalletResult | None = None,
     model_path: str | Path | None = None,
     specification_rows: tuple[SpecificationRow, ...] | None = None,
+    drawing_settings: dict[str, object] | None = None,
 ) -> Path:
     """Create associative SolidWorks drawings for the exported native models.
 
@@ -139,11 +141,16 @@ def create_drawings(
         template = _resolve_drawing_template(api, sw, configured_template)
         drawings = directory / "Чертежи"
         drawings.mkdir(exist_ok=True)
-        for model in models_to_draw:
-            _create_drawing_with_helper(
-                template, model, drawings / f"{model.stem}.SLDDRW",
-                metadata if model.suffix.casefold() == ".sldasm" and metadata is not None and metadata.is_file() else None,
-            )
+        with tempfile.TemporaryDirectory(prefix="palletlab-drawing-") as temporary:
+            for model in models_to_draw:
+                assembly_metadata = metadata if model.suffix.casefold() == ".sldasm" and metadata is not None and metadata.is_file() else None
+                helper_metadata = assembly_metadata
+                if drawing_settings is not None:
+                    payload = json.loads(assembly_metadata.read_text(encoding="utf-8")) if assembly_metadata else {}
+                    payload["drawingSettings"] = drawing_settings
+                    helper_metadata = Path(temporary) / "drawing.json"
+                    helper_metadata.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                _create_drawing_with_helper(template, model, drawings / f"{model.stem}.SLDDRW", helper_metadata)
         return drawings
     except (DrawingExportError, DrawingTemplateError):
         raise

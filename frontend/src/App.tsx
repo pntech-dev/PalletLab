@@ -53,6 +53,7 @@ import { manualSectionForSupport } from "./manualBeamSection";
 import { rawPalletSize } from "./layerEnvelope";
 import { SettingsDialog } from "./SettingsDialog";
 import { SaveChangesConfirmation, StartupDialog, type RecentProject } from "./StartupDialog";
+import { prepareStartupProject } from "./startupProject";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { releaseNotesFor } from "./releaseNotes";
@@ -1783,7 +1784,13 @@ export function App() {
                     ? await api.recovery_project()
                     : null;
                 const initialProject = recovered ?? defaultWithSettings;
-                const initialCalculation = await api.calculate(initialProject);
+                const initialCalculation = await prepareStartupProject(
+                    loadedSettings.showStartupWindow !== false,
+                    Boolean(recovered),
+                    () => api.calculate(initialProject),
+                    (result) => Boolean(result.ok && result.snapshot),
+                    () => api.new_project(),
+                );
                 reportStartupStage("первый расчёт завершён");
                 if (recovered) {
                     if (initialCalculation.ok && initialCalculation.snapshot) {

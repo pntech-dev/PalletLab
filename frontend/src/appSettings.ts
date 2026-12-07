@@ -3,6 +3,10 @@ import type { Project } from "./App";
 import type { CameraPreset } from "./PalletViewport";
 
 export type AppSettings = {
+    drawingSpecification: boolean;
+    drawingRequirements: boolean;
+    partRequirements: string;
+    assemblyRequirements: string;
     shortcuts: Shortcuts;
     rounding: "50" | "5" | "none";
     autosaveEnabled: boolean;
@@ -19,6 +23,10 @@ export type AppSettings = {
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
+    drawingSpecification: true,
+    drawingRequirements: true,
+    partRequirements: "1. *Размеры для справок.\n2. Острые кромки притупить.\n3. Общие допуски по ГОСТ 30893.1: Н14, h14, ±IТ14/2.\n4. Общие допуски формы и расположения — ГОСТ 30893.2—К.\n5. Остальные ТТ по СТБ 1014-95.",
+    assemblyRequirements: "1. *Размеры для справок.\n2. Сварные соединения по ГОСТ 14771-76.\n3. Острые кромки притупить.\n4. Общие допуски по ГОСТ 30893.1: Н14, h14, ±IТ14/2.\n5. Общие допуски формы и расположения — ГОСТ 30893.2—К.\n6. Остальные ТТ по СТБ 1022-96.\n7. Все сварные швы зачистить Rz40.",
     shortcuts: DEFAULT_SHORTCUTS,
     rounding: "50",
     autosaveEnabled: true,

@@ -791,3 +791,31 @@ def test_compatible_step_preserves_solids_without_expanding_assembly(tmp_path):
         count += 1
         explorer.Next()
     assert count == 2
+
+
+def test_drawing_settings_reach_helper_without_modifying_export_metadata(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+    from palletlab.exporters.drawings import DrawingScope
+
+    (tmp_path / "Pallet.SLDASM").touch()
+    (tmp_path / "Part.SLDPRT").touch()
+    metadata = tmp_path / ".palletlab-drawing.json"
+    metadata.write_text('{"pallet": {"length": 1234}}', encoding="utf-8")
+    pythoncom = SimpleNamespace(CoInitialize=lambda: None, CoUninitialize=lambda: None)
+    monkeypatch.setattr(solidworks, "_load_solidworks_api", lambda: {
+        "pythoncom": pythoncom, "SldWorks": lambda: SimpleNamespace(Visible=False),
+    })
+    monkeypatch.setattr(solidworks, "_resolve_drawing_template", lambda *_args: tmp_path / "drawing.drwdot")
+    payloads = {}
+    def capture(_template, model, _output, helper_metadata):
+        payloads[model.suffix] = json.loads(helper_metadata.read_text(encoding="utf-8"))
+    monkeypatch.setattr(solidworks, "_create_drawing_with_helper", capture)
+    options = {"drawingSpecification": False, "drawingRequirements": True,
+               "partRequirements": "part", "assemblyRequirements": "assembly"}
+    solidworks.create_drawings(tmp_path, DrawingScope.PARTS_AND_ASSEMBLY, drawing_settings=options)
+    assert payloads[".SLDASM"]["pallet"]["length"] == 1234
+    assert payloads[".SLDASM"]["drawingSettings"] == options
+    assert payloads[".SLDPRT"] == {"drawingSettings": options}
+    assert json.loads(metadata.read_text(encoding="utf-8")) == {"pallet": {"length": 1234}}
