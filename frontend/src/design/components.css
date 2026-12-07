@@ -2264,6 +2264,23 @@ fieldset {
 .manual-hud[data-collapsed="true"] .hud-collapse-icon {
     transform: rotate(180deg);
 }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .manual-hud
+        .hud-header:not(:disabled).is-icon-animating
+        .hud-collapse-icon
+        path {
+        animation: hud-collapse-chevron 500ms ease-in-out;
+    }
+}
+@keyframes hud-collapse-chevron {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    40% {
+        transform: translateY(-1.333px);
+    }
+}
 .hud-reveal {
     display: grid;
     grid-template-rows: 1fr;

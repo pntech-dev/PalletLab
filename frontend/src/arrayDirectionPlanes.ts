@@ -4,6 +4,12 @@ export type ArrayDirectionPlane = {
     side: "negative" | "positive";
     horizontal: { position: [number, number, number]; size: [number, number] };
     vertical: { position: [number, number, number]; size: [number, number]; rotationY: number };
+    arrow: {
+        origin: [number, number, number];
+        direction: [number, number, number];
+        rotationY: number;
+        length: number;
+    };
 };
 
 /** Plane coordinates use the unreflected Three.js scene basis, in metres. */
@@ -20,10 +26,13 @@ export function arrayDirectionPlanes(beams: ViewportBeam[], source: ViewportBeam
     const height = Math.max(0.12, (max[2] - min[2]) / 1000);
     const heightCentre = (max[2] + min[2]) / 2000;
     const top = (source.center[2] + source.size[2] / 2) / 1000 + 0.01;
+    const arrowY = top + 0.035;
+    const arrowLength = Math.max(0.14, Math.min(0.28, band * 0.85));
     return ([-1, 1] as const).map(sign => {
         const edge = (sign < 0 ? min[axis] : max[axis]) / 1000;
         const bandCentre = edge + sign * (band / 2 + 0.01);
         const wall = edge + sign * 0.01;
+        const arrowStart = edge + sign * 0.035;
         return {
             side: sign < 0 ? "negative" : "positive",
             horizontal: {
@@ -34,6 +43,12 @@ export function arrayDirectionPlanes(beams: ViewportBeam[], source: ViewportBeam
                 position: alongX ? [wall, heightCentre, crossCentre] : [crossCentre, heightCentre, wall],
                 size: [crossSpan, height],
                 rotationY: alongX ? Math.PI / 2 : 0,
+            },
+            arrow: {
+                origin: alongX ? [arrowStart, arrowY, crossCentre] : [crossCentre, arrowY, arrowStart],
+                direction: alongX ? [sign, 0, 0] : [0, 0, sign],
+                rotationY: alongX ? (sign > 0 ? 0 : Math.PI) : (sign > 0 ? -Math.PI / 2 : Math.PI / 2),
+                length: arrowLength,
             },
         };
     });

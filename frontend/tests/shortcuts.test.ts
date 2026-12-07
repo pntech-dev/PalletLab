@@ -4,6 +4,10 @@ import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, normalizeShortcuts, shortc
 
 test("default shortcuts are unique and normalize legacy settings", () => {
     assert.equal(new Set(Object.values(DEFAULT_SHORTCUTS)).size, COMMANDS.length);
+    assert.equal(DEFAULT_SHORTCUTS.arrayBeam, "KeyM");
+    assert.equal(formatShortcut(DEFAULT_SHORTCUTS.arrayBeam), "M");
+    const ids = COMMANDS.map(command => command.id);
+    assert.equal(ids[ids.indexOf("addBeam") + 1], "arrayBeam");
     assert.deepEqual(normalizeShortcuts(undefined), DEFAULT_SHORTCUTS);
     assert.deepEqual(normalizeShortcuts({ save: "Ctrl+KeyO" }), DEFAULT_SHORTCUTS);
     assert.equal(normalizeShortcuts({ save: "Alt+KeyS" }).save, "Alt+KeyS");

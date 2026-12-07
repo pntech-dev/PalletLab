@@ -11,6 +11,7 @@ import beamPreview from "../assets/summary/beam.svg";
 type Detail = { height: number; width: number; length: number; count: number };
 type Props = {
     size: { length: number; width: number; height: number };
+    totalHeight?: number | null;
     mass: number;
     details: Detail[];
     millimetres: (value: number) => string;
@@ -32,12 +33,14 @@ export function detailCount(count: number) {
 
 export function PalletSummary({
     size,
+    totalHeight = null,
     mass,
     details,
     millimetres,
     kilograms,
 }: Props) {
     const detailsScrollRef = useRef<HTMLDivElement>(null);
+    const hasTotalHeight = totalHeight != null;
     const metrics = [
         {
             label: "Длина",
@@ -52,8 +55,10 @@ export function PalletSummary({
             color: "width",
         },
         {
-            label: "Высота",
-            value: `${millimetres(size.height)} мм`,
+            label: hasTotalHeight ? "Высота поддона | Общая высота" : "Высота",
+            value: hasTotalHeight
+                ? `${millimetres(size.height)} мм | ${millimetres(totalHeight)} мм`
+                : `${millimetres(size.height)} мм`,
             icon: heightIcon,
             color: "height",
         },

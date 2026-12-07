@@ -29,6 +29,10 @@ import {
     type RefObject,
 } from "react";
 import type { StepModelGeometry as StepModelSnapshot } from "./stepModelGeometry";
+import {
+    stepTotalHeightMm,
+    transformedStepBounds as computeTransformedStepBounds,
+} from "./stepPlacement";
 import SceneSettings from "./SceneSettings";
 import { Tooltip } from "./design/Tooltip";
 import {
@@ -68,7 +72,7 @@ export type ViewportPoint = [number, number, number];
 export type ViewportFaceNormal = [number, number, number];
 export type ViewportDimension = {
     layerId: string;
-    axis: "length" | "width";
+    axis: "length" | "width" | "height";
     index: number;
     editValue: number | null;
     editable: boolean;
@@ -306,47 +310,7 @@ function ViewOffsetAnimator({
 function transformedStepBounds(
     model: StepModelSnapshot,
 ): [ViewportPoint, ViewportPoint] {
-    const [xMin, xMax, yMin, yMax, zMin, zMax] = model.bounds;
-    const matrix = model.transform;
-    const minimum: ViewportPoint = [Infinity, Infinity, Infinity];
-    const maximum: ViewportPoint = [-Infinity, -Infinity, -Infinity];
-    for (const x of [xMin, xMax])
-        for (const y of [yMin, yMax])
-            for (const z of [zMin, zMax]) {
-                const sourceX = x / 1000;
-                const sourceY = z / 1000;
-                const sourceZ = y / 1000;
-                const reciprocalW =
-                    1 /
-                    (matrix[3] * sourceX +
-                        matrix[7] * sourceY +
-                        matrix[11] * sourceZ +
-                        matrix[15]);
-                const point: ViewportPoint = [
-                    (matrix[0] * sourceX +
-                        matrix[4] * sourceY +
-                        matrix[8] * sourceZ +
-                        matrix[12]) *
-                        reciprocalW,
-                    (matrix[1] * sourceX +
-                        matrix[5] * sourceY +
-                        matrix[9] * sourceZ +
-                        matrix[13]) *
-                        reciprocalW,
-                    (matrix[2] * sourceX +
-                        matrix[6] * sourceY +
-                        matrix[10] * sourceZ +
-                        matrix[14]) *
-                        reciprocalW,
-                ];
-                minimum[0] = Math.min(minimum[0], point[0]);
-                minimum[1] = Math.min(minimum[1], point[1]);
-                minimum[2] = Math.min(minimum[2], point[2]);
-                maximum[0] = Math.max(maximum[0], point[0]);
-                maximum[1] = Math.max(maximum[1], point[1]);
-                maximum[2] = Math.max(maximum[2], point[2]);
-            }
-    return [minimum, maximum];
+    return computeTransformedStepBounds(model.bounds, model.transform);
 }
 
 function point([x, y, z]: [number, number, number]): [number, number, number] {
@@ -532,7 +496,9 @@ function DimensionHitArea({
     const size: [number, number, number] =
         dimension.axis === "length"
             ? [length, 0.04, 0.04]
-            : [0.04, 0.04, length];
+            : dimension.axis === "height"
+              ? [0.04, length, 0.04]
+              : [0.04, 0.04, length];
     return (
         <mesh
             position={middle}
@@ -694,6 +660,163 @@ function BeamFaceOverlay({ reference, hovered = false }: { reference: ManualRefe
                 depthWrite={false}
             />
         </mesh>
+    );
+}
+
+function ArrayDirectionHandle({
+    plane,
+    selected,
+    muted,
+    hovered,
+    onHoverChange,
+    onSelect,
+}: {
+    plane: ReturnType<typeof arrayDirectionPlanes>[number];
+    selected: boolean;
+    muted: boolean;
+    hovered: boolean;
+    onHoverChange: (hovered: boolean) => void;
+    onSelect: () => void;
+}) {
+    const [w, h] = plane.horizontal.size;
+    const hw = w / 2;
+    const hh = h / 2;
+    const borderPoints: ViewportPoint[] = [
+        [-hw, -hh, 0.001],
+        [hw, -hh, 0.001],
+        [hw, hh, 0.001],
+        [-hw, hh, 0.001],
+        [-hw, -hh, 0.001],
+    ];
+    const headSize = Math.min(0.055, plane.arrow.length * 0.34);
+    const shaftLen = plane.arrow.length;
+    const scale = hovered ? 1.1 : selected ? 1.06 : muted ? 0.92 : 1;
+    const shift = hovered || selected ? 0.02 : 0;
+    const arrowPosition: ViewportPoint = [
+        plane.arrow.origin[0] + plane.arrow.direction[0] * shift,
+        plane.arrow.origin[1],
+        plane.arrow.origin[2] + plane.arrow.direction[2] * shift,
+    ];
+    const shaftPoints: ViewportPoint[] = [
+        [0, 0, 0],
+        [shaftLen, 0, 0],
+    ];
+    const headPoints: ViewportPoint[] = [
+        [shaftLen - headSize, 0, -headSize * 0.85],
+        [shaftLen, 0, 0],
+        [shaftLen - headSize, 0, headSize * 0.85],
+    ];
+    const accentColor = muted ? "#64748b" : hovered ? "#1447e6" : "#155dfc";
+    const fillColor = muted ? "#64748b" : selected ? "#155dfc" : "#2b7fff";
+    const fillOpacity = selected ? 0.28 : hovered ? 0.22 : muted ? 0.12 : 0.14;
+    const borderOpacity = selected ? 1 : hovered ? 0.95 : muted ? 0.65 : 0.82;
+    const borderWidth = selected ? 2.75 : hovered ? 2.5 : muted ? 1.5 : 2;
+    const arrowWidth = selected || hovered ? 3.5 : muted ? 2.5 : 3;
+
+    return (
+        <group>
+            <group position={plane.horizontal.position} rotation={[-Math.PI / 2, 0, 0]}>
+                <mesh
+                    renderOrder={18}
+                    onPointerOver={(event) => {
+                        event.stopPropagation();
+                        onHoverChange(true);
+                    }}
+                    onPointerOut={() => onHoverChange(false)}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        onSelect();
+                    }}
+                >
+                    <planeGeometry args={plane.horizontal.size} />
+                    <meshBasicMaterial
+                        side={DoubleSide}
+                        color={fillColor}
+                        transparent
+                        depthWrite={false}
+                        opacity={fillOpacity}
+                    />
+                </mesh>
+                <Line
+                    points={borderPoints}
+                    color={accentColor}
+                    lineWidth={borderWidth}
+                    side={DoubleSide}
+                    transparent
+                    opacity={borderOpacity}
+                    raycast={() => null}
+                />
+            </group>
+            <group
+                position={arrowPosition}
+                rotation={[0, plane.arrow.rotationY, 0]}
+                scale={scale}
+            >
+                <Line
+                    points={shaftPoints}
+                    color="#ffffff"
+                    lineWidth={arrowWidth + 3}
+                    side={DoubleSide}
+                    depthTest={false}
+                    depthWrite={false}
+                    transparent
+                    opacity={muted ? 0.72 : 0.95}
+                    renderOrder={21}
+                    raycast={() => null}
+                />
+                <Line
+                    points={headPoints}
+                    color="#ffffff"
+                    lineWidth={arrowWidth + 3}
+                    side={DoubleSide}
+                    depthTest={false}
+                    depthWrite={false}
+                    transparent
+                    opacity={muted ? 0.72 : 0.95}
+                    renderOrder={21}
+                    raycast={() => null}
+                />
+                <Line
+                    points={shaftPoints}
+                    color={accentColor}
+                    lineWidth={arrowWidth}
+                    side={DoubleSide}
+                    depthTest={false}
+                    depthWrite={false}
+                    transparent
+                    opacity={muted ? 0.85 : 1}
+                    renderOrder={22}
+                    raycast={() => null}
+                />
+                <Line
+                    points={headPoints}
+                    color={accentColor}
+                    lineWidth={arrowWidth}
+                    side={DoubleSide}
+                    depthTest={false}
+                    depthWrite={false}
+                    transparent
+                    opacity={muted ? 0.85 : 1}
+                    renderOrder={22}
+                    raycast={() => null}
+                />
+                <mesh
+                    position={[plane.arrow.length / 2, 0, 0]}
+                    onPointerOver={(event) => {
+                        event.stopPropagation();
+                        onHoverChange(true);
+                    }}
+                    onPointerOut={() => onHoverChange(false)}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        onSelect();
+                    }}
+                >
+                    <boxGeometry args={[plane.arrow.length + 0.06, 0.11, headSize * 2.2 + 0.04]} />
+                    <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                </mesh>
+            </group>
+        </group>
     );
 }
 
@@ -1208,6 +1331,18 @@ export default function PalletViewport({
     }, [hasHint]);
     const [hoveredBeam, setHoveredBeam] = useState<string | null>(null);
     const [hoveredArraySide, setHoveredArraySide] = useState<"positive" | "negative" | null>(null);
+    const arrayDirectionVisible = Boolean(arraySource && arrayDirection !== "both" && onArrayDirectionChange);
+    useEffect(() => {
+        if (!arrayDirectionVisible) setHoveredArraySide(null);
+    }, [arrayDirectionVisible]);
+    useEffect(() => {
+        const viewport = viewportElement.current;
+        if (!viewport) return;
+        viewport.style.cursor = hoveredArraySide ? "pointer" : "";
+        return () => {
+            viewport.style.cursor = "";
+        };
+    }, [hoveredArraySide]);
     const [hoveredFace, setHoveredFace] = useState<ManualReference | null>(null);
     const selectingReferenceFace = insertionMode && (manualFaceMode || manualBetweenMode) && manualSupports.length === 2;
     useEffect(() => {
@@ -1694,20 +1829,20 @@ export default function PalletViewport({
                     </mesh>
                 ))}
                 {showDetails && showPallet && arraySource && arrayDirection !== "both" && onArrayDirectionChange &&
-                    arrayDirectionPlanes(beams, arraySource).map(({ side, horizontal, vertical }) => (
-                        <group key={`array-direction-${side}`}>
-                            {[{ ...horizontal, rotation: [-Math.PI / 2, 0, 0] as [number, number, number] },
-                              { ...vertical, rotation: [0, vertical.rotationY, 0] as [number, number, number] }].map((plane, index) => (
-                                <mesh key={index} position={plane.position} rotation={plane.rotation}
-                                    onPointerOver={event => { event.stopPropagation(); setHoveredArraySide(side); }}
-                                    onPointerOut={() => setHoveredArraySide(current => current === side ? null : current)}
-                                    onClick={event => { event.stopPropagation(); onArrayDirectionChange(side); }}>
-                                    <planeGeometry args={plane.size} />
-                                    <meshBasicMaterial side={DoubleSide} color="#2b7fff" transparent depthWrite={false}
-                                        opacity={arrayDirection === side ? 0.42 : hoveredArraySide === side ? 0.3 : 0.14} />
-                                </mesh>
-                            ))}
-                        </group>
+                    arrayDirectionPlanes(beams, arraySource).map((plane) => (
+                        <ArrayDirectionHandle
+                            key={`array-direction-${plane.side}`}
+                            plane={plane}
+                            selected={arrayDirection === plane.side}
+                            muted={Boolean(arrayDirection && arrayDirection !== plane.side)}
+                            hovered={hoveredArraySide === plane.side}
+                            onHoverChange={(isHovered) =>
+                                setHoveredArraySide((current) =>
+                                    isHovered ? plane.side : current === plane.side ? null : current,
+                                )
+                            }
+                            onSelect={() => onArrayDirectionChange(plane.side)}
+                        />
                     ))}
                 {false
                     ? insertionMarkers.map((marker) => {
@@ -1769,7 +1904,47 @@ export default function PalletViewport({
                       })
                     : null}
                 {showDetails && showPallet && dimensionsVisible
-                    ? dimensions.map((dimension, index) => {
+                    ? (() => {
+                          const displayedDimensions = [...dimensions];
+                          if (stepModel) {
+                              const palletHeightDim = dimensions.find(
+                                  (item) => item.axis === "height",
+                              );
+                              if (palletHeightDim) {
+                                  const totalHeightMm = stepTotalHeightMm(
+                                      stepModel.bounds,
+                                      stepModel.transform,
+                                      palletHeightDim.value,
+                                  );
+                                  const palletLength =
+                                      palletHeightDim.startExtension?.[0] ??
+                                      palletHeightDim.start[0];
+                                  const offset = Math.max(
+                                      50,
+                                      palletHeightDim.start[0] - palletLength,
+                                  );
+                                  const x = palletLength + offset * 2;
+                                  const y = palletHeightDim.start[1];
+                                  displayedDimensions.push({
+                                      layerId: "pallet-total-height",
+                                      axis: "height",
+                                      index: 1,
+                                      editValue: null,
+                                      editable: false,
+                                      value: totalHeightMm,
+                                      start: [x, y, 0],
+                                      end: [x, y, totalHeightMm],
+                                      startExtension: [palletLength, y, 0],
+                                      endExtension: [
+                                          palletLength,
+                                          y,
+                                          totalHeightMm,
+                                      ],
+                                  });
+                              }
+                          }
+                          return displayedDimensions;
+                      })().map((dimension, index) => {
                           const dimensionKey = `${dimension.layerId}:${dimension.index}`;
                           const isHovered =
                               dimensionEditing &&
@@ -1852,7 +2027,7 @@ export default function PalletViewport({
                               : defaultExtension(end);
                           const dimensionColor = isHovered || isSelected
                               ? "#155dfc"
-                              : dimension.editable
+                              : dimension.editable || dimension.axis === "height"
                                 ? "#525252"
                                 : "#a1a1a1";
                           return (
@@ -1880,7 +2055,8 @@ export default function PalletViewport({
                                       lineWidth={
                                           isHovered || isSelected
                                               ? 2
-                                              : dimension.editable
+                                              : dimension.editable ||
+                                                  dimension.axis === "height"
                                                 ? 1.5
                                                 : 1
                                       }

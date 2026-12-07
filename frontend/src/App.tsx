@@ -27,6 +27,7 @@ import type {
 import type { StepModelPayload } from "./stepModelGeometry";
 import {
     LEGACY_STEP_BEARING_HEIGHT,
+    stepTotalHeightMm,
     stepViewportTransform,
     type StepPlacement,
 } from "./stepPlacement";
@@ -3279,6 +3280,7 @@ export function App() {
                 case "back": undo(); break;
                 case "forward": redo(); break;
                 case "addBeam": tool("add-beam"); break;
+                case "arrayBeam": tool("array-beam"); break;
                 case "deleteBeam": tool("delete-beam"); break;
                 case "sectionBeam": tool("section-beam"); break;
                 case "dimension": tool("dimension-edit"); break;
@@ -4108,11 +4110,37 @@ export function App() {
         { value: "side", label: "Сбоку" },
     ] as const;
     const palletSummaryData = calculation?.snapshot?.pallet ?? null;
+    const activeStepModel =
+        stepModel &&
+        stepPalletBuilt &&
+        stepPlacement.current &&
+        calculation?.snapshot &&
+        palletSummaryData
+            ? {
+                  ...stepModel,
+                  transform: stepViewportTransform(
+                      stepPlacement.current,
+                      palletMargins(calculation.snapshot.project),
+                      palletSummaryData.size.height,
+                  ),
+              }
+            : stepModel;
+    const stepTotalHeight =
+        activeStepModel && stepPalletBuilt && palletSummaryData
+            ? stepTotalHeightMm(
+                  activeStepModel.bounds,
+                  activeStepModel.transform,
+                  palletSummaryData.size.height,
+              )
+            : null;
     const summaryMetrics = palletSummaryData
         ? {
               length: `${formatMillimetres(palletSummaryData.size.length)} мм`,
               width: `${formatMillimetres(palletSummaryData.size.width)} мм`,
-              height: `${formatMillimetres(palletSummaryData.size.height)} мм`,
+              height:
+                  stepTotalHeight != null
+                      ? `${formatMillimetres(palletSummaryData.size.height)} мм | ${formatMillimetres(stepTotalHeight)} мм`
+                      : `${formatMillimetres(palletSummaryData.size.height)} мм`,
               mass: `${formatKilograms(palletSummaryData.massKg)} кг`,
               fullCount: detailCount(palletSummaryData.beams.length),
               compactCount: `${palletSummaryData.beams.length} шт.`,
@@ -4310,7 +4338,7 @@ export function App() {
     ];
 
     const shortcutHint = (id: CommandId) => formatShortcut(settings.shortcuts[id]);
-    const toolbarShortcut: Record<string, CommandId> = { "add-layer": "addLayer", undo: "back", redo: "forward", "add-beam": "addBeam", "delete-beam": "deleteBeam", "section-beam": "sectionBeam", "dimension-edit": "dimension" };
+    const toolbarShortcut: Record<string, CommandId> = { "add-layer": "addLayer", undo: "back", redo: "forward", "add-beam": "addBeam", "array-beam": "arrayBeam", "delete-beam": "deleteBeam", "section-beam": "sectionBeam", "dimension-edit": "dimension" };
     const renderToolButton = (
         item: ToolbarToolItem,
         labelsExpanded: boolean,
@@ -5841,30 +5869,7 @@ export function App() {
                                             defaultModelTransparency={
                                                 settings.modelTransparency
                                             }
-                                            stepModel={
-                                                stepModel &&
-                                                stepPalletBuilt &&
-                                                stepPlacement.current &&
-                                                calculation?.snapshot
-                                                    ? {
-                                                          ...stepModel,
-                                                          transform:
-                                                              stepViewportTransform(
-                                                                  stepPlacement.current,
-                                                                  palletMargins(
-                                                                      calculation
-                                                                          .snapshot
-                                                                          .project,
-                                                                  ),
-                                                                  calculation
-                                                                      .snapshot
-                                                                      .pallet
-                                                                      .size
-                                                                      .height,
-                                                              ),
-                                                      }
-                                                    : stepModel
-                                            }
+                                            stepModel={activeStepModel}
                                             selectedStepFace={selectedStepFace}
                                             onSelectStepFace={selectStepSupport}
                                             stepFaceSelectionEnabled={
@@ -6089,6 +6094,7 @@ export function App() {
                                 >
                                     <PalletSummary
                                         size={calculation.snapshot.pallet.size}
+                                        totalHeight={stepTotalHeight}
                                         mass={
                                             calculation.snapshot.pallet.massKg
                                         }
