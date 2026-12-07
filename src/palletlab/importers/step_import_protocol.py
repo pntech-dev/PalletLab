@@ -43,7 +43,7 @@ def _parse_message(raw: object) -> dict[str, object] | None:
     if kind == "metrics":
         trace = raw.get("trace")
         return {"kind": kind, "trace": trace} if isinstance(trace, dict) else None
-    if kind == "error":
+    if kind in {"error", "warning"}:
         message = raw.get("message")
         return {"kind": kind, "message": message} if isinstance(message, str) else None
     if kind == "done":

@@ -327,6 +327,7 @@ class WebApplicationApi:
         parent_directory: object = None,
         include_export_model: object = False,
         project_folder: object = None,
+        history: object | None = None,
     ) -> dict[str, Any]:
         directory = parent_directory
         if directory is None:
@@ -336,7 +337,8 @@ class WebApplicationApi:
         service = ApplicationService()
         if project_folder is None:
             return service.export_kompas(project, directory, include_assembly, include_export_model)
-        return service.export_kompas(project, directory, include_assembly, include_export_model, project_folder)
+        return service.export_kompas(project, directory, include_assembly, include_export_model, project_folder,
+                                     **({"history": history} if history is not None else {}))
 
     def discover_cad_templates(self, current: object) -> dict[str, Any]:
         return {"ok": True, **discover_solidworks_paths(current)}
@@ -375,6 +377,7 @@ class WebApplicationApi:
         parent_directory: object = None,
         include_export_model: object = False,
         project_folder: object = None,
+        history: object | None = None,
     ) -> dict[str, Any]:
         directory = parent_directory
         if directory is None:
@@ -394,10 +397,12 @@ class WebApplicationApi:
 
         if self._window is None:
             return service.export_solidworks(project, directory, options, include_assembly, include_export_model,
-                                             **({"project_folder": project_folder} if project_folder is not None else {}))
+                                             **({"project_folder": project_folder} if project_folder is not None else {}),
+                                             **({"history": history} if history is not None else {}))
         response = service.export_solidworks(
             project, directory, options, include_assembly, include_export_model, on_warning=notify_warning,
-            **({"project_folder": project_folder} if project_folder is not None else {})
+            **({"project_folder": project_folder} if project_folder is not None else {}),
+            **({"history": history} if history is not None else {})
         )
         return {**response, "warningsNotified": notified}
 
@@ -511,7 +516,8 @@ class WebApplicationApi:
             webview.FileDialog.SAVE if saving else webview.FileDialog.OPEN,
             save_filename="project.palletlab.json" if saving else "",
             file_types=(
-                ("STEP model (*.step;*.stp)",)
+                ("3D models (*.step;*.stp;*.sldprt;*.sldasm)",
+                 "STEP model (*.step;*.stp)", "SolidWorks model (*.sldprt;*.sldasm)")
                 if mode == "step"
                 else ("SolidWorks part template (*.prtdot)",)
                 if mode == "solidworks_part"
@@ -555,7 +561,8 @@ class WebApplicationApi:
         dialog = WinForms.OpenFileDialog()
         try:
             dialog.Title = "Импорт модели"
-            dialog.Filter = "STEP model (*.step;*.stp)|*.step;*.stp"
+            dialog.Filter = ("3D models (*.step;*.stp;*.sldprt;*.sldasm)|*.step;*.stp;*.sldprt;*.sldasm|"
+                             "STEP model (*.step;*.stp)|*.step;*.stp|SolidWorks model (*.sldprt;*.sldasm)|*.sldprt;*.sldasm")
             dialog.Multiselect = False
             dialog.RestoreDirectory = True
             return str(dialog.FileName) if dialog.ShowDialog(parent) == WinForms.DialogResult.OK else None

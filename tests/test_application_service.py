@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+
+import pytest
 
 from palletlab.application.service import ApplicationService
 from palletlab.core.models import DirectionInput
@@ -366,6 +369,69 @@ def test_kompas_export_recalculates_the_project_before_calling_the_exporter(tmp_
     assert captured["material_id"] == "pine"
     assert captured["include_assembly"] is True
     assert captured["result"].beams_3d
+
+
+@pytest.mark.parametrize("cad", ["kompas", "solidworks"])
+@pytest.mark.parametrize("folder", ["", "Заказ"])
+@pytest.mark.parametrize("include_packaging", [False, True])
+def test_structured_export_saves_project_and_history_beside_cad_folders(tmp_path, monkeypatch, cad, folder, include_packaging):
+    service = ApplicationService()
+    project = service.default_project()
+    history = {"undo": [project], "redo": []}
+    root = tmp_path / folder
+    output = root / "Поддон"
+
+    def export(*args, **kwargs):
+        output.mkdir(parents=True)
+        if include_packaging:
+            (root / "УЧ-Поддон").mkdir()
+        return output
+
+    monkeypatch.setattr(f"palletlab.application.service.export_{cad}_pallet", export)
+    if include_packaging:
+        monkeypatch.setattr("palletlab.application.service._step_export_data",
+                            lambda *args: (tmp_path / "equipment.step", ((1, 0, 0, 0),) * 4, None))
+    if cad == "kompas":
+        response = service.export_kompas(project, str(tmp_path), include_export_model=include_packaging,
+                                         project_folder=folder, history=history)
+    else:
+        monkeypatch.setattr("palletlab.application.service._solidworks_options", lambda *args: ((), "", "", None))
+        response = service.export_solidworks(project, str(tmp_path), {}, include_export_model=include_packaging,
+                                             project_folder=folder, history=history)
+    assert response["ok"], response
+    saved = Path(response["projectPath"])
+    assert saved == root / "Проект.palletlab.json"
+    assert (root / "УЧ-Поддон").exists() is include_packaging
+    loaded = service.load(str(saved))
+    assert loaded["ok"]
+    assert loaded["project"] == project_to_dict(project_from_dict(project))
+    assert loaded["history"] == {"undo": [project_to_dict(project_from_dict(project))], "redo": []}
+
+
+def test_export_project_does_not_replace_existing_file(tmp_path):
+    from palletlab.application.service import _save_exported_project
+    from palletlab.core.persistence import project_from_dict
+
+    original = tmp_path / "Проект.palletlab.json"
+    original.write_text("existing", encoding="utf-8")
+    output = tmp_path / "Поддон"
+    output.mkdir()
+    result = _save_exported_project(project_from_dict(ApplicationService().default_project()), output, None)
+    assert result.name == "Проект (2).palletlab.json"
+    assert original.read_text(encoding="utf-8") == "existing"
+
+
+def test_export_reports_when_project_save_fails_after_models(tmp_path, monkeypatch):
+    service = ApplicationService()
+    output = tmp_path / "Поддон"
+    output.mkdir()
+    monkeypatch.setattr("palletlab.application.service.export_kompas_pallet", lambda *a, **k: output)
+    monkeypatch.setattr("palletlab.application.service.save_project", lambda *a: (_ for _ in ()).throw(OSError("denied")))
+    response = service.export_kompas(service.default_project(), str(tmp_path), project_folder="")
+    assert not response["ok"]
+    assert response["output"] == str(output)
+    assert "Модели сохранены" in response["error"]
+    assert not (tmp_path / "Проект.palletlab.json").exists()
 
 
 def test_kompas_export_includes_the_saved_step_model_in_the_export_assembly(tmp_path, monkeypatch) -> None:

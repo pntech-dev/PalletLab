@@ -187,6 +187,21 @@ def test_web_api_passes_export_model_selection_to_kompas_export(monkeypatch, tmp
     assert received == [(True, True)]
 
 
+@pytest.mark.parametrize("cad", ["kompas", "solidworks"])
+def test_web_api_passes_history_to_structured_export(monkeypatch, tmp_path, cad) -> None:
+    api = WebApplicationApi()
+    received = []
+    history = {"undo": [{"snapshot": 1}], "redo": []}
+    monkeypatch.setattr(f"palletlab.desktop.web_host.ApplicationService.export_{cad}",
+                        lambda _service, *args, **kwargs: received.append(kwargs) or {"ok": True})
+    if cad == "kompas":
+        response = api.export_kompas({}, True, str(tmp_path), False, "Проект", history)
+    else:
+        response = api.export_solidworks({}, {}, True, str(tmp_path), False, "Проект", history)
+    assert response["ok"]
+    assert received[0]["history"] == history
+
+
 def test_web_api_passes_pallet_model_selection_to_solidworks_export(monkeypatch, tmp_path) -> None:
     api = WebApplicationApi()
     options = {"partTemplate": "part.prtdot"}

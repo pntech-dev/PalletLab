@@ -18,6 +18,16 @@ def _emit(kind: str, **payload) -> None:
     print(encode_message(kind, **payload), end="", flush=True)
 
 
+def _import_error_message(exc: Exception, path: str) -> str:
+    hresult = getattr(exc, "hresult", None)
+    if Path(path).suffix.lower() in {".sldprt", ".sldasm"} and isinstance(hresult, int):
+        if hresult & 0xFFFFFFFF in {0x800706BE, 0x800706BA, 0x80010108}:
+            return ("Связь с SolidWorks прервалась во время импорта. "
+                    "Проверьте, что SolidWorks работает и загрузка модели завершена, затем повторите импорт. "
+                    "Если ошибка повторяется, сохраните открытые документы и перезапустите SolidWorks.")
+    return str(exc)
+
+
 def main(path: str) -> int:
     from palletlab.logging_setup import configure_logging, install_exception_hooks
 
@@ -56,7 +66,24 @@ def main(path: str) -> int:
             if stage == "face-conversion-complete":
                 _emit("stage", name="indeterminate")
 
-        model = load_step_model(path, progress, diagnostics=diagnostics)
+        if Path(path).suffix.lower() in {".sldprt", ".sldasm"}:
+            from palletlab.importers.solidworks_model import load_solidworks_model
+            model = load_solidworks_model(path, progress, diagnostics=diagnostics)
+            missing = [name for name, size, modified in model.dependencies if (size, modified) == (-1, -1)]
+            if missing:
+                _emit("warning", message=(
+                    f"Не найдены исходные файлы 3D Interconnect ({len(missing)}). "
+                    "Используется геометрия, загруженная SolidWorks; она может быть неактуальной. "
+                    f"Восстановите ссылки перед обновлением сборки. Например: {missing[0]}"
+                ))
+            if model.visual_only_components:
+                _emit("warning", message=(
+                    f"Некоторые компоненты ({len(model.visual_only_components)}) показаны по упрощённой сетке SolidWorks. "
+                    "Их грани недоступны для выбора опоры. "
+                    f"Например: {model.visual_only_components[0]}"
+                ))
+        else:
+            model = load_step_model(path, progress, diagnostics=diagnostics)
         checkpoint("tessellation-and-cache", faceCount=len(model.faces), bounds=list(model.mesh.bounds),
                    **geometry_footprint(model.mesh, model.edges))
         _emit("stage", name="cache-ready")
@@ -72,7 +99,7 @@ def main(path: str) -> int:
             checkpoint("web-asset-written", **asset["metrics"])
     except Exception as exc:
         logger.exception("step.worker.failed operation=%s", operation)
-        _emit("error", message=str(exc))
+        _emit("error", message=_import_error_message(exc, path))
         return 1
     _emit("metrics", trace=trace.report())
     _emit("done")

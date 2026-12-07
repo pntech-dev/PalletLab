@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Callable, Sequence
 from xml.etree import ElementTree
 
@@ -867,26 +868,42 @@ def _create_export_assembly(
     filename: Path,
     name_for: Callable[[str, str], str] | None = None,
 ) -> None:
+    started = time.perf_counter()
     if not pallet_assembly.is_file():
         raise SolidWorksExportError(f"Модель поддона не найдена: {pallet_assembly}")
     if not step_model_path.is_file():
         raise SolidWorksExportError(f"Исходная STEP-модель не найдена: {step_model_path}")
 
-    model_directory = filename.parent / "Модель_экспорта"
-    model_directory.mkdir(exist_ok=True)
-    copied_model = model_directory / step_model_path.name
-    try:
-        shutil.copy2(step_model_path, copied_model)
-    except OSError as exc:
-        raise SolidWorksExportError(f"Не удалось скопировать STEP-модель в папку экспорта: {exc}") from exc
-    imported_part = model_directory / f"{step_model_path.stem}.SLDPRT"
-    application = api["win32"].GetActiveObject("SldWorks.Application")
-
-    if name_for:
-        imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template, name_for)
+    if step_model_path.suffix.lower() in {".sldprt", ".sldasm"}:
+        from palletlab.importers.step_model import native_cache_configuration
+        configuration = native_cache_configuration(step_model_path)
+        if not configuration:
+            raise SolidWorksExportError("Модель SolidWorks или её компоненты изменились. Загрузите модель заново.")
+        application = api["win32"].GetActiveObject("SldWorks.Application")
+        _flag_methods(application, "GetOpenDocumentByName")
+        existing = application.GetOpenDocumentByName(str(step_model_path))
+        if existing is not None:
+            _flag_methods(existing, "GetSaveFlag")
+            if existing.GetSaveFlag() or str(existing.ConfigurationManager.ActiveConfiguration.Name) != configuration:
+                raise SolidWorksExportError("Конфигурация или содержимое открытой модели изменились. Загрузите модель заново.")
+        imported_part = step_model_path
     else:
-        imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template)
+        model_directory = filename.parent / "Модель_экспорта"
+        model_directory.mkdir(exist_ok=True)
+        copied_model = model_directory / step_model_path.name
+        try:
+            shutil.copy2(step_model_path, copied_model)
+        except OSError as exc:
+            raise SolidWorksExportError(f"Не удалось скопировать STEP-модель в папку экспорта: {exc}") from exc
+        imported_part = model_directory / f"{step_model_path.stem}.SLDPRT"
+        application = api["win32"].GetActiveObject("SldWorks.Application")
+        if name_for:
+            imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template, name_for)
+        else:
+            imported_part = _import_step_model(api, application, copied_model, imported_part, part_template, template)
 
+    LOGGER.info("cad.package.source_ready duration_ms=%d native=%s", round((time.perf_counter() - started) * 1000),
+                step_model_path.suffix.lower() in {".sldprt", ".sldasm"})
     _new_document(sw, template, filename.name)
     assembly = api["win32"].GetActiveObject("SldWorks.Application").ActiveDoc
     if assembly is None:
@@ -906,6 +923,7 @@ def _create_export_assembly(
     _flag_methods(assembly, "AddComponents3", "EditRebuild3", "ShowNamedView2", "ViewZoomtofit2")
     if assembly.AddComponents3(names, matrices, coordinate_systems) is None:
         raise SolidWorksExportError("SolidWorks не добавил модели в сборку экспорта.")
+    LOGGER.info("cad.package.components_added duration_ms=%d", round((time.perf_counter() - started) * 1000))
     assembly.EditRebuild3()
     try:
         assembly.ShowNamedView2("", api["Convert"].ToInt32(api["const"]["views"].swIsometricView))
@@ -913,6 +931,7 @@ def _create_export_assembly(
     except Exception:
         LOGGER.debug("SolidWorks does not support optional package-assembly view fitting.", exc_info=True)
     _save(api, assembly, filename)
+    LOGGER.info("cad.package.saved duration_ms=%d", round((time.perf_counter() - started) * 1000))
 
 
 def _import_step_model(

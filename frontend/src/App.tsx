@@ -313,6 +313,7 @@ type StepImportOperation = {
     phaseProgress?: number | null;
     label?: string;
     error?: string;
+    warnings?: string[];
     path?: string;
 };
 type StepModelResponse = { ok: boolean; error?: string; assetUrl?: string };
@@ -538,6 +539,7 @@ declare global {
                     parentDirectory?: string,
                     includeExportModel?: boolean,
                     projectFolder?: string,
+                    history?: ProjectHistory,
                 ) => Promise<CommandResponse>;
                 select_solidworks_template: (
                     kind: "part" | "assembly" | "drawing",
@@ -554,6 +556,7 @@ declare global {
                     parentDirectory?: string,
                     includeExportModel?: boolean,
                     projectFolder?: string,
+                    history?: ProjectHistory,
                 ) => Promise<CommandResponse>;
                 solidworks_pdm_path: (directory: string) => Promise<CommandResponse>;
                 create_drawings: (
@@ -1585,16 +1588,16 @@ export function App() {
             if (!response.ok) {
                 toast("warning", "Не удалось восстановить STEP-модель", response.error);
                 setStepRestoreError(
-                    `Не удалось восстановить STEP-модель: ${response.error ?? "файл недоступен"}`,
+                    `Не удалось восстановить модель: ${response.error ?? "файл недоступен"}`,
                 );
                 return;
             }
             setStepImport(response);
         } catch {
             if (generation === stepRestoreGeneration.current) {
-                toast("warning", "Не удалось восстановить STEP-модель");
+                toast("warning", "Не удалось восстановить модель");
                 setStepRestoreError(
-                    "Не удалось восстановить STEP-модель из файла проекта.",
+                    "Не удалось восстановить модель из файла проекта.",
                 );
             }
         }
@@ -2208,7 +2211,7 @@ export function App() {
         if (!api || !project || !includePartModels) return;
         if (includeExportModel && !hasBuiltStepModel) {
             setExportDirectoryError(
-                "Чтобы создать модель упаковки, сначала постройте поддон по STEP-модели.",
+                "Чтобы создать модель упаковки, сначала постройте поддон по модели оборудования.",
             );
             return;
         }
@@ -2263,6 +2266,7 @@ export function App() {
         let modelOutput: string | null = null;
         try {
             let models: CommandResponse;
+            const history = { undo: undoStack.current.map(copyProject), redo: redoStack.current.map(copyProject) };
             if (cad === "kompas") {
                 models = await api.export_kompas(
                     project,
@@ -2270,6 +2274,7 @@ export function App() {
                     exportDirectory.trim(),
                     includeExportModel,
                     createProjectFolder ? exportFolderName.trim() : "",
+                    history,
                 );
             } else if (options) {
                 models = await api.export_solidworks(
@@ -2279,6 +2284,7 @@ export function App() {
                     exportDirectory.trim(),
                     includeExportModel,
                     createProjectFolder ? exportFolderName.trim() : "",
+                    history,
                 );
             } else {
                 throw new Error("Сначала настройте экспорт SolidWorks.");
@@ -2398,14 +2404,14 @@ export function App() {
                 (operationId) => api.cancel_step_import(operationId),
             );
         }
-        catch (error) { toast("error", "Не удалось загрузить STEP-модель", error instanceof Error ? error.message : undefined); if (fromStartup) throw error; return false; }
+        catch (error) { toast("error", "Не удалось загрузить модель", error instanceof Error ? error.message : undefined); if (fromStartup) throw error; return false; }
         if (response.cancelled) return false;
         if (!response.ok) {
-            toast("error", "Не удалось загрузить STEP-модель", response.error);
+            toast("error", "Не удалось загрузить модель", response.error);
             setCalculationError(
-                response.error ?? "Не удалось импортировать STEP-модель.",
+                response.error ?? "Не удалось импортировать модель.",
             );
-            if (fromStartup) throw new Error(response.error ?? "Не удалось импортировать STEP-модель.");
+            if (fromStartup) throw new Error(response.error ?? "Не удалось импортировать модель.");
             return false;
         }
         setImportGuidePhase(importGuideCompleted ? "off" : "armed");
@@ -2450,16 +2456,16 @@ export function App() {
     }, [stepImport]);
 
     useEffect(() => {
-        if (stepImport?.state === "cancelled") toast("info", "Загрузка STEP-модели отменена");
+        if (stepImport?.state === "cancelled") toast("info", "Загрузка модели отменена");
         if (stepImport?.state === "failed") {
-            if (stepPalletBuilt) toast("warning", "Не удалось восстановить STEP-модель", stepImport.error);
-            else toast("error", "Не удалось загрузить STEP-модель", stepImport.error);
+            if (stepPalletBuilt) toast("warning", "Не удалось восстановить модель", stepImport.error);
+            else toast("error", "Не удалось загрузить модель", stepImport.error);
             setCalculationError(
-                stepImport.error ?? "Не удалось импортировать STEP-модель.",
+                stepImport.error ?? "Не удалось импортировать модель.",
             );
             if (stepPalletBuilt)
                 setStepRestoreError(
-                    `Не удалось восстановить STEP-модель: ${stepImport.error ?? "ошибка импорта"}`,
+                    `Не удалось восстановить модель: ${stepImport.error ?? "ошибка импорта"}`,
                 );
         }
     }, [stepImport?.error, stepImport?.state, stepPalletBuilt]);
@@ -2502,20 +2508,20 @@ export function App() {
                                     reject(
                                         new Error(
                                             event.data.error ??
-                                                "Не удалось подготовить STEP-модель для просмотра.",
+                                                "Не удалось подготовить модель для просмотра.",
                                         ),
                                     );
                             };
                             preparationWorker!.onerror = () =>
                                 reject(
                                     new Error(
-                                        "Не удалось подготовить STEP-модель для просмотра.",
+                                        "Не удалось подготовить модель для просмотра.",
                                     ),
                                 );
                             preparationWorker!.onmessageerror = () =>
                                 reject(
                                     new Error(
-                                        "Не удалось получить подготовленную STEP-модель.",
+                                        "Не удалось получить подготовленную модель.",
                                     ),
                                 );
                             preparationWorker!.postMessage({
@@ -2535,16 +2541,17 @@ export function App() {
                         );
                     if (cancelled) return;
                     setStepModel(prepared);
-                    if (!stepPalletBuilt) toast("success", "STEP-модель загружена", "Выберите нижнюю грань опоры.");
+                    if (!stepPalletBuilt) toast("success", "Модель загружена", "Выберите нижнюю грань опоры.");
+                    for (const warning of stepImport.warnings ?? []) toast("warning", "Связи модели SolidWorks", warning);
                     setImportGuidePhase(current => current === "armed" ? "intro" : current);
                     setStepModelGeneration((value) => value + 1);
                     setFitRequest((value) => value + 1);
                 } else {
                     if (!cancelled) {
-                        toast("error", "Не удалось подготовить STEP-модель для просмотра", response.error);
+                        toast("error", "Не удалось подготовить модель для просмотра", response.error);
                         setStepRestoreError(
                             response.error ??
-                                "Не удалось подготовить STEP-модель для просмотра.",
+                                "Не удалось подготовить модель для просмотра.",
                         );
                     }
                 }
@@ -2552,11 +2559,11 @@ export function App() {
                 preparationWorker?.terminate();
                 preparationWorker = null;
                 if (!cancelled) {
-                    toast("error", "Не удалось подготовить STEP-модель для просмотра", error instanceof Error ? error.message : undefined);
+                    toast("error", "Не удалось подготовить модель для просмотра", error instanceof Error ? error.message : undefined);
                     setStepRestoreError(
                         error instanceof Error
                             ? error.message
-                            : "Не удалось подготовить STEP-модель для просмотра.",
+                            : "Не удалось подготовить модель для просмотра.",
                     );
                 }
             }
@@ -2592,9 +2599,9 @@ export function App() {
                 stepImport.path &&
                 !response.placementMatrix
             ) {
-                toast("error", "Не удалось определить положение STEP-модели");
+                toast("error", "Не удалось определить положение модели");
                 setCalculationError(
-                    "Не удалось определить матрицу размещения STEP-модели.",
+                    "Не удалось определить матрицу размещения модели.",
                 );
                 return;
             }
@@ -4810,7 +4817,7 @@ export function App() {
                             className="app-header-separator"
                             aria-hidden="true"
                         />
-                        <Tooltip content="Загрузить 3D-модель изделия в формате STEP для создания поддона" shortcut={shortcutHint("import")}>
+                        <Tooltip content="Загрузить модель для создания поддона" shortcut={shortcutHint("import")}>
                             <Button
                                 variant="ghost"
                                 onClick={() => requestProjectAction("import")}
@@ -6492,6 +6499,7 @@ export function App() {
                                       </div>
                                       {hasBuiltStepModel &&
                                       includeExportModel &&
+                                      /\.(step|stp)$/i.test(project?.step_model?.source ?? "") &&
                                       exportCadSystem === "solidworks" ? (
                                           <p className="modal-hint">
                                               Если SolidWorks не сможет
@@ -6607,7 +6615,7 @@ export function App() {
                                           ? "Создание чертежей..."
                                           : exporting === "solidworks"
                                             ? includeExportModel
-                                                ? "SolidWorks импортирует STEP-модель и формирует упаковочную сборку..."
+                                                ? "SolidWorks формирует упаковочную сборку..."
                                                 : "SolidWorks создаёт модели..."
                                             : includeExportModel
                                               ? "КОМПАС-3D импортирует STEP-модель и формирует упаковочную сборку..."
@@ -6699,7 +6707,7 @@ export function App() {
                                     stepImport.state === "completed"
                                         ? "Подготавливаем модель..."
                                         : (stepImport.label ??
-                                          "Подготавливаем STEP-модель…")
+                                          "Подготавливаем модель…")
                                 }
                                 value={
                                     stepImport.state === "running" &&

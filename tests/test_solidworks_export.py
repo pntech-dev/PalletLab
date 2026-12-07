@@ -339,6 +339,43 @@ def test_step_import_uses_solidworks_neutral_file_import_api(tmp_path, monkeypat
     assert saved == [(imported_document, result)]
 
 
+def test_native_equipment_is_inserted_by_reference_without_step_import(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+    from palletlab.importers import step_model
+
+    pallet = tmp_path / "pallet.SLDASM"
+    equipment = tmp_path / "equipment.SLDASM"
+    pallet.touch()
+    equipment.touch()
+    captured = {}
+    class Variant:
+        def __init__(self, _kind, value): self.value = value
+    class Assembly:
+        def AddComponents3(self, names, *_):
+            captured["paths"] = names.value
+            return True
+        def EditRebuild3(self): pass
+        def ShowNamedView2(self, *_): pass
+        def ViewZoomtofit2(self): pass
+    assembly = Assembly()
+    application = SimpleNamespace(ActiveDoc=assembly, GetOpenDocumentByName=lambda _: None)
+    api = {
+        "pythoncom": SimpleNamespace(VT_ARRAY=0x2000, VT_BSTR=8, VT_R8=5),
+        "win32": SimpleNamespace(VARIANT=Variant, GetActiveObject=lambda _: application),
+        "Convert": SimpleNamespace(ToInt32=int), "const": {"views": SimpleNamespace(swIsometricView=3)},
+    }
+    monkeypatch.setattr(step_model, "native_cache_configuration", lambda _: "Default")
+    monkeypatch.setattr(solidworks, "_import_step_model", lambda *_: pytest.fail("unexpected STEP import"))
+    monkeypatch.setattr(solidworks, "_new_document", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_save", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_flag_methods", lambda *_: None)
+    matrix = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+    solidworks._create_export_assembly(api, object(), tmp_path, tmp_path, pallet, equipment, matrix, tmp_path / "out.SLDASM")
+    assert captured["paths"] == (str(pallet), str(equipment))
+    assert not (tmp_path / "Модель_экспорта").exists()
+
+
 def test_export_assembly_imports_step_before_adding_native_component(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

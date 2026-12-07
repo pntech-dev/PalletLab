@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import tempfile
@@ -40,6 +41,7 @@ SUPPORT_RGB = np.array((230, 41, 51), dtype=np.uint8)
 PARALLEL_COSINE = math.cos(math.radians(0.5))
 HORIZONTAL_COSINE = math.cos(math.radians(2.0))
 CACHE_VERSION = 6
+NATIVE_GEOMETRY_VERSION = 2
 CACHE_MAX_FILES = 32
 CACHE_MAX_BYTES = 5_000_000_000
 LARGE_STEP_BYTES = 20_000_000
@@ -64,6 +66,35 @@ class ImportedStepModel:
     faces: tuple[StepFace, ...]
     plane_tolerance: float
     source_path: Path
+    dependencies: tuple[tuple[str, int, int], ...] = ()
+    configuration: str | None = None
+    visual_only_components: tuple[str, ...] = ()
+
+
+def _dependencies_current(dependencies) -> bool:
+    for name, size, modified in dependencies:
+        try:
+            stat = Path(name).stat()
+        except FileNotFoundError:
+            if (size, modified) == (-1, -1):
+                continue
+            return False
+        if (size, modified) == (-1, -1) or stat.st_size != size or stat.st_mtime_ns != modified:
+            return False
+    return True
+
+
+def missing_native_dependencies(filename: str | Path) -> tuple[str, ...]:
+    """Return missing imported source paths recorded in a valid native cache."""
+    source_path = Path(filename).expanduser().resolve()
+    if native_cache_configuration(source_path) is None:
+        return ()
+    try:
+        with np.load(_cache_path(source_path), allow_pickle=False) as cached:
+            dependencies = json.loads(str(cached["dependencies"]))
+        return tuple(name for name, size, modified in dependencies if (size, modified) == (-1, -1))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
 
 
 def cache_directory() -> Path:
@@ -123,6 +154,15 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
                     or int(cached["source_mtime_ns"]) != source.st_mtime_ns):
                 _discard_cache(path)
                 return None
+            dependencies = tuple(tuple(item) for item in json.loads(str(cached["dependencies"]))) if "dependencies" in cached else ()
+            configuration = str(cached["configuration"]) if "configuration" in cached and str(cached["configuration"]) else None
+            if source_path.suffix.lower() in {".sldprt", ".sldasm"}:
+                if "native_geometry_version" not in cached or int(cached["native_geometry_version"]) != NATIVE_GEOMETRY_VERSION:
+                    return None
+                if not dependencies:
+                    return None
+                if not _dependencies_current(dependencies):
+                    return None
             mesh = pv.PolyData(np.asarray(cached["points"]), np.asarray(cached["cells"]))
             mesh.cell_data["step_face_index"] = np.asarray(cached["cell_face_indices"], dtype=np.int32)
             points = np.asarray(cached["face_points"], dtype=float)
@@ -135,7 +175,9 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
             # Feature contours are VTK line cells, not polygon faces.
             edges = pv.PolyData(np.asarray(cached["edge_points"]), lines=np.asarray(cached["edge_cells"]))
             diagonal = float(np.linalg.norm((mesh.bounds[1] - mesh.bounds[0], mesh.bounds[3] - mesh.bounds[2], mesh.bounds[5] - mesh.bounds[4])))
-            return ImportedStepModel(mesh, edges, faces, max(diagonal * 1e-6, 1e-9), source_path)
+            visual_only = tuple(json.loads(str(cached["visual_only_components"]))) if "visual_only_components" in cached else ()
+            return ImportedStepModel(mesh, edges, faces, max(diagonal * 1e-6, 1e-9), source_path, dependencies,
+                                     configuration, visual_only)
     except Exception:  # Cache data is untrusted and can be interrupted/corrupt.
         _discard_cache(path)
         return None
@@ -144,6 +186,30 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
 def load_cached_step_model(filename: str | Path) -> ImportedStepModel | None:
     """Load a completed cache without opening OpenCascade or tessellating again."""
     return _load_cached_model(Path(filename).expanduser().resolve())
+
+
+def native_cache_configuration(filename: str | Path) -> str | None:
+    """Validate native source dependencies without loading the display mesh."""
+    source_path = Path(filename).expanduser().resolve()
+    try:
+        stat = source_path.stat()
+        with np.load(_cache_path(source_path), allow_pickle=False) as cached:
+            if (int(cached["cache_version"]) != CACHE_VERSION
+                    or str(cached["source_path"]) != str(source_path)
+                    or int(cached["source_size"]) != stat.st_size
+                    or int(cached["source_mtime_ns"]) != stat.st_mtime_ns):
+                return None
+            configuration = str(cached["configuration"])
+            if "native_geometry_version" not in cached or int(cached["native_geometry_version"]) != NATIVE_GEOMETRY_VERSION:
+                return None
+            dependencies = json.loads(str(cached["dependencies"]))
+            if not configuration or not dependencies:
+                return None
+            if not _dependencies_current(dependencies):
+                return None
+            return configuration
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _save_cached_model(model: ImportedStepModel) -> None:
@@ -158,7 +224,11 @@ def _save_cached_model(model: ImportedStepModel) -> None:
         np.savez(
             temporary,
             cache_version=np.uint8(CACHE_VERSION), source_path=str(model.source_path),
+            native_geometry_version=np.uint8(NATIVE_GEOMETRY_VERSION),
             source_size=np.uint64(source.st_size), source_mtime_ns=np.uint64(source.st_mtime_ns),
+            dependencies=json.dumps(model.dependencies),
+            configuration=model.configuration or "",
+            visual_only_components=json.dumps(model.visual_only_components),
             points=model.mesh.points, cells=model.mesh.faces,
             edge_points=model.edges.points, edge_cells=model.edges.lines,
             cell_face_indices=model.mesh.cell_data["step_face_index"],

@@ -47,25 +47,27 @@ class StepImportService:
     def start(self, filename: str | Path) -> dict[str, Any]:
         """Start a worker and return an operation identifier without blocking."""
         path = Path(filename).expanduser().resolve()
-        if path.suffix.lower() not in {".step", ".stp"}:
-            return {"ok": False, "error": "Выберите STEP-модель с расширением .step или .stp."}
+        if path.suffix.lower() not in {".step", ".stp", ".sldprt", ".sldasm"}:
+            return {"ok": False, "error": "Выберите модель STEP или SolidWorks."}
         if not path.is_file():
             return {"ok": False, "error": f"Файл не найден: {path}"}
 
         try:
             source_stat = path.stat()
         except OSError:
-            return {"ok": False, "error": "Не удалось прочитать STEP-модель."}
+            return {"ok": False, "error": "Не удалось прочитать модель."}
 
         operation_id = uuid4().hex
-        cached_asset = _cached_web_asset(path)
+        # Native SolidWorks configurations can change in an open session without
+        # changing the file timestamp, so refresh them at each import.
+        cached_asset = None if path.suffix.lower() in {".sldprt", ".sldasm"} else _cached_web_asset(path)
         with self._lock:
             self._operations[operation_id] = {
                 "ok": True,
                 "operationId": operation_id,
                 "state": "completed" if cached_asset is not None else "running",
                 "progress": 100 if cached_asset is not None else 0,
-                "label": "STEP-модель загружена из web-кэша." if cached_asset is not None else "Запускаем импорт STEP-модели…",
+                "label": "Модель загружена из кэша." if cached_asset is not None else "Запускаем импорт модели…",
                 "path": str(path),
                 "sourceSize": source_stat.st_size,
                 "sourceModifiedNs": source_stat.st_mtime_ns,
@@ -99,7 +101,7 @@ class StepImportService:
                 return dict(operation)
             operation.update(
                 state="cancelling",
-                label="Отменяем загрузку STEP-модели…",
+                label="Отменяем загрузку модели…",
             )
         if process is not None and process.poll() is None:
             process.terminate()
@@ -111,7 +113,7 @@ class StepImportService:
         if not status.get("ok"):
             return status
         if status.get("state") != "completed":
-            return {"ok": False, "error": "STEP-модель ещё не подготовлена."}
+            return {"ok": False, "error": "Модель ещё не подготовлена."}
         trace = StepPerformanceTrace()
         try:
             from palletlab.importers.step_model import load_cached_step_model
@@ -148,7 +150,7 @@ class StepImportService:
         if not status.get("ok"):
             return status
         if status.get("state") != "completed":
-            return {"ok": False, "error": "STEP-модель ещё не подготовлена."}
+            return {"ok": False, "error": "Модель ещё не подготовлена."}
         trace = StepPerformanceTrace()
         LOGGER.info("step.build.start operation=%s face=%s", operation_id, face_index)
         try:
@@ -236,7 +238,7 @@ class StepImportService:
             return {"ok": False, "error": "Выберите опору и доступные слои поддона."}
         status = self.status(operation_id)
         if not status.get("ok") or status.get("state") != "completed":
-            return {"ok": False, "error": "STEP-модель ещё не подготовлена."}
+            return {"ok": False, "error": "Модель ещё не подготовлена."}
         try:
             from palletlab.application.service import ApplicationService, _locked_layer_content, _locked_layer_geometry
             from palletlab.application.snapshots import project_snapshot
@@ -245,13 +247,13 @@ class StepImportService:
             state = project_from_dict(project)
             placement = state.step_model
             if not placement or not placement.get("placement_matrix"):
-                raise ValueError("Постройте поддон по STEP-модели перед выбором опоры.")
+                raise ValueError("Постройте поддон по модели оборудования перед выбором опоры.")
             if Path(str(placement["source"])).resolve() != Path(str(status["path"])).resolve():
                 raise ValueError("Выбранная модель не соответствует проекту.")
             source_stat = Path(str(status["path"])).stat()
             if ("sourceSize" in status and (source_stat.st_size != status["sourceSize"]
                     or source_stat.st_mtime_ns != status["sourceModifiedNs"])):
-                raise ValueError("STEP-модель изменилась после загрузки. Откройте её заново.")
+                raise ValueError("Модель изменилась после загрузки. Откройте её заново.")
             selected = [layer for layer in state.layers if layer.layer_id in layer_ids]
             if len(selected) != len(layer_ids):
                 raise ValueError("Один из выбранных слоёв больше не существует.")
@@ -388,6 +390,9 @@ class StepImportService:
                         self._set_phase(operation_id, str(message["name"]), message.get("progress"))
                     elif message["kind"] == "error":
                         worker_error = str(message["message"])
+                    elif message["kind"] == "warning":
+                        with self._lock:
+                            self._operations[operation_id].setdefault("warnings", []).append(str(message["message"]))
                     elif message["kind"] == "metrics":
                         write_step_performance("import-worker", dict(message["trace"]))
                     elif message["kind"] == "done":
@@ -398,14 +403,14 @@ class StepImportService:
                 cancelling = self._operations[operation_id]["state"] == "cancelling"
             if cancelling:
                 LOGGER.info("step.import.cancelled operation=%s", operation_id)
-                self._finish(operation_id, "cancelled", "Загрузка STEP-модели отменена.")
+                self._finish(operation_id, "cancelled", "Загрузка модели отменена.")
             elif exit_code == 0 and worker_done and worker_error is None:
                 LOGGER.info("step.import.completed operation=%s", operation_id)
-                self._finish(operation_id, "completed", "STEP-модель подготовлена и сохранена в кэше.", 100)
+                self._finish(operation_id, "completed", "Модель подготовлена и сохранена в кэше.", 100)
             else:
                 LOGGER.error("step.import.failed operation=%s exit_code=%s", operation_id, exit_code)
                 stderr = process.stderr.read().strip() if process.stderr is not None else ""
-                self._fail(operation_id, worker_error or stderr or "Импорт STEP-модели завершился с ошибкой.")
+                self._fail(operation_id, worker_error or stderr or "Импорт модели завершился с ошибкой.")
         except OSError as exc:
             LOGGER.exception("step.import.failed operation=%s", operation_id)
             self._fail(operation_id, str(exc))
@@ -437,7 +442,7 @@ class StepImportService:
         with self._lock:
             operation = self._operations.get(operation_id)
             if operation is not None:
-                operation.update(state="failed", error=error, label="Не удалось загрузить STEP-модель.")
+                operation.update(state="failed", error=error, label="Не удалось загрузить модель.")
 
 
 def _asset_diagnostics(path: Path) -> dict[str, Any]:
@@ -541,6 +546,10 @@ def _web_asset_path(source_path: Path) -> Path:
 
 def _cached_web_asset(source_path: Path) -> Path | None:
     try:
+        if source_path.suffix.lower() in {".sldprt", ".sldasm"}:
+            from palletlab.importers.step_model import native_cache_configuration
+            if native_cache_configuration(source_path) is None:
+                return None
         path = _web_asset_path(source_path)
         if not path.is_file():
             return None

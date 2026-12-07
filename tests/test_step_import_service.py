@@ -26,7 +26,7 @@ def test_step_import_rejects_non_step_files_without_starting_a_worker(tmp_path):
 
     assert response == {
         "ok": False,
-        "error": "Выберите STEP-модель с расширением .step или .stp.",
+        "error": "Выберите модель STEP или SolidWorks.",
     }
 
 
@@ -41,7 +41,7 @@ def test_step_import_uses_existing_web_asset_without_starting_a_worker(tmp_path,
 
     assert response["state"] == "completed"
     assert response["progress"] == 100
-    assert response["label"] == "STEP-модель загружена из web-кэша."
+    assert response["label"] == "Модель загружена из кэша."
 
 
 def test_first_step_import_prepares_web_asset_in_worker(tmp_path, monkeypatch):
@@ -86,6 +86,22 @@ def test_step_import_status_and_cancel_reject_unknown_operation_ids():
         "ok": False,
         "error": "Импорт STEP-модели не найден.",
     }
+
+
+def test_worker_warning_is_exposed_with_completed_import(tmp_path, monkeypatch):
+    from io import StringIO
+    from palletlab.importers.step_import_protocol import encode_message
+
+    source = tmp_path / "assembly.sldasm"
+    source.write_bytes(b"assembly")
+    stdout = StringIO(encode_message("warning", message="missing linked file") + encode_message("done"))
+    process = SimpleNamespace(stdout=stdout, stderr=StringIO(), wait=lambda: 0)
+    monkeypatch.setattr("palletlab.application.step_import_service.subprocess.Popen", lambda *a, **k: process)
+    service = StepImportService()
+    service._operations["operation"] = {"ok": True, "state": "running", "path": str(source)}
+    service._run("operation", source)
+    assert service.status("operation")["state"] == "completed"
+    assert service.status("operation")["warnings"] == ["missing linked file"]
 
 
 def _support_placement_fixture(tmp_path, monkeypatch):

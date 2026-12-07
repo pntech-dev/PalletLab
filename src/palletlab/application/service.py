@@ -40,6 +40,28 @@ from palletlab.exporters.solidworks import create_drawings as create_solidworks_
 LOGGER = logging.getLogger(__name__)
 
 
+def _save_exported_project(state: ProjectState, output: Path, history: object | None) -> Path:
+    """Save beside the structured CAD folders without replacing existing projects."""
+    root = output.parent
+    index = 1
+    while True:
+        suffix = "" if index == 1 else f" ({index})"
+        destination = root / f"Проект{suffix}.palletlab.json"
+        try:
+            with destination.open("xb"):
+                pass
+        except FileExistsError:
+            index += 1
+            continue
+        try:
+            save_project(destination, state, history)
+        except Exception:
+            if destination.exists() and destination.stat().st_size == 0:
+                destination.unlink()
+            raise
+        return destination
+
+
 class ApplicationService:
     """Run validated project commands without exposing a GUI toolkit to callers."""
 
@@ -451,6 +473,7 @@ class ApplicationService:
         include_assembly: object = True,
         include_export_model: object = False,
         project_folder: object = None,
+        history: object | None = None,
     ) -> dict[str, Any]:
         """Recalculate and export the current project through KOMPAS-3D.
 
@@ -474,6 +497,8 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
+        if step_model_path is not None and step_model_path.suffix.lower() in {".sldprt", ".sldasm"}:
+            return {"ok": False, "error": "Для экспорта модели SolidWorks в КОМПАС-3D используйте файл STEP."}
         try:
             if include_export_model:
                 output = export_kompas_pallet(
@@ -492,6 +517,12 @@ class ApplicationService:
             LOGGER.exception("cad.export_kompas.failed")
             return {"ok": False, "error": str(exc)}
         response: dict[str, Any] = {"ok": True, "output": str(output)}
+        if project_folder is not None:
+            try:
+                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history))
+            except (OSError, ProjectPersistenceError) as exc:
+                LOGGER.exception("cad.export_project_save.failed")
+                return {"ok": False, "output": str(output), "error": f"Модели сохранены в {output}, но не удалось сохранить проект: {exc}"}
         if project_folder is not None and include_export_model:
             response["packagingOutput"] = str(Path(output).parent / "УЧ-Поддон")
         return response
@@ -505,6 +536,7 @@ class ApplicationService:
         include_export_model: object = False,
         on_warning: Callable[[str], None] | None = None,
         project_folder: object = None,
+        history: object | None = None,
     ) -> dict[str, Any]:
         """Recalculate and export the current project through SolidWorks."""
         state, directory, error = self._export_input(project, parent_directory)
@@ -537,6 +569,15 @@ class ApplicationService:
                         LOGGER.exception("cad.export_warning.failed")
 
         warnings: list[str] = ExportWarnings()
+        if step_model_path is not None and step_model_path.suffix.lower() in {".sldprt", ".sldasm"}:
+            from palletlab.importers.step_model import missing_native_dependencies
+            missing = missing_native_dependencies(step_model_path)
+            if missing:
+                warnings.append(
+                    f"В исходной модели отсутствуют файлы 3D Interconnect ({len(missing)}). "
+                    "Экспортируемая сборка сохранит существующие ссылки; геометрия может быть неактуальной. "
+                    f"Например: {missing[0]}"
+                )
         try:
             if include_export_model:
                 output = export_solidworks_pallet(
@@ -567,10 +608,17 @@ class ApplicationService:
         except SolidWorksExportError as exc:
             LOGGER.exception("cad.export_solidworks.failed")
             message = str(exc)
-            if warnings and not message.startswith("Не удалось сохранить файлы в папку PDM:"):
+            if any("код PDM" in warning for warning in warnings) and not message.startswith("Не удалось сохранить файлы в папку PDM:"):
                 message = f"Не удалось сохранить файлы в папку PDM: {message}"
             return {"ok": False, "error": message, "warnings": warnings}
         response: dict[str, Any] = {"ok": True, "output": str(output)}
+        if project_folder is not None:
+            try:
+                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history))
+            except (OSError, ProjectPersistenceError) as exc:
+                LOGGER.exception("cad.export_project_save.failed")
+                return {"ok": False, "output": str(output), "warnings": warnings,
+                        "error": f"Модели сохранены в {output}, но не удалось сохранить проект: {exc}"}
         if project_folder is not None and include_export_model:
             response["packagingOutput"] = str(Path(output).parent / "УЧ-Поддон")
         if warnings:
@@ -851,11 +899,15 @@ def _step_export_data(
         return None, None, None
     step_model = state.step_model
     if step_model is None:
-        return None, None, "Для модели экспорта необходима построенная STEP-модель."
+        return None, None, "Для модели экспорта необходимо построить поддон по модели оборудования."
     source = step_model.get("source")
     matrix = step_model.get("placement_matrix")
     if not isinstance(source, str) or not source.strip():
-        return None, None, "Для модели экспорта не найдена исходная STEP-модель."
+        return None, None, "Для модели экспорта не найдена исходная модель оборудования."
+    if Path(source).suffix.lower() in {".sldprt", ".sldasm"}:
+        from palletlab.importers.step_model import native_cache_configuration
+        if native_cache_configuration(source) is None:
+            return None, None, "Модель SolidWorks или её компоненты изменились. Загрузите модель заново."
     if matrix is None:
         transform = step_model.get("transform")
         if not isinstance(transform, list) or len(transform) != 16:
