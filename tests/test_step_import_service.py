@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from palletlab.application.step_import_service import (
     StepImportService,
@@ -179,11 +180,22 @@ def test_add_under_support_reports_when_every_selected_layer_already_has_a_beam(
     assert not response["ok"] and "уже находятся" in response["error"]
 
 
-def test_add_under_support_rejects_non_support_face(tmp_path, monkeypatch):
+@pytest.mark.parametrize("height", [160.0, 260.0])
+def test_add_under_support_accepts_support_at_a_different_height(tmp_path, monkeypatch, height):
     service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
-    model.faces[0].point[2] += 10
+    model.faces[0].point[2] = height
+    result = service.add_beams_under_support("operation", project, 0, ["length", "width"])
+    assert result["ok"], result
+    beams = result["snapshot"]["pallet"]["beams"]
+    assert any(beam["layerId"] == "length" and abs(beam["center"][0] - 500) < 1e-6 for beam in beams)
+    assert any(beam["layerId"] == "width" and abs(beam["center"][1] - 500) < 1e-6 for beam in beams)
+
+
+def test_add_under_support_rejects_nonparallel_face(tmp_path, monkeypatch):
+    service, project, model = _support_placement_fixture(tmp_path, monkeypatch)
+    model.faces[0].normal = np.array([1., 0., 0.])
     result = service.add_beams_under_support("operation", project, 0, ["length"])
-    assert not result["ok"] and "нижнюю грань" in result["error"]
+    assert not result["ok"] and "параллельную" in result["error"]
 
 
 def test_add_under_support_rejects_changed_source_model(tmp_path, monkeypatch):
