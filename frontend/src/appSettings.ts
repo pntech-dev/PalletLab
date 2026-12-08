@@ -1,4 +1,5 @@
 import { DEFAULT_SHORTCUTS, type Shortcuts } from "./shortcuts.ts";
+import { DEFAULT_BEAM_SECTIONS, type BeamSectionPreset } from "./beamSections.ts";
 import type { Project } from "./App";
 import type { CameraPreset } from "./PalletViewport";
 
@@ -20,6 +21,7 @@ export type AppSettings = {
     exportDirectory: string;
     cacheLimitMb: number;
     logLimitMb: number;
+    beamSections: BeamSectionPreset[];
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     exportDirectory: "",
     cacheLimitMb: 5000,
     logLimitMb: 300,
+    beamSections: DEFAULT_BEAM_SECTIONS.map((item) => ({ ...item })),
 };
 
 export function projectWithDefaults(

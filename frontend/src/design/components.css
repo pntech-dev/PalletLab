@@ -100,6 +100,7 @@ button.ui-button--danger:disabled {
     background: var(--surface-muted);
 }
 button.ui-button--ghost:disabled,
+button.ui-button--tertiary:disabled,
 button.secondary:disabled,
 button.ui-button--secondary:disabled {
     color: var(--color-slate-300);

@@ -801,3 +801,25 @@ def test_drawing_preferences_persist_and_defaults(tmp_path) -> None:
     assert saved["drawingRequirements"] is False
     assert saved["partRequirements"] == "Part\nSecond line"
     assert saved["assemblyRequirements"] == "Assembly"
+
+
+def test_beam_sections_persist_and_validate(tmp_path) -> None:
+    store = _WebSettings(tmp_path / "settings.json")
+    settings = store.application_settings()
+    assert settings["beamSections"] == [
+        {"height": 70, "width": 50},
+        {"height": 25, "width": 100},
+        {"height": 100, "width": 100},
+        {"height": 100, "width": 200},
+    ]
+
+    custom_sections = [{"height": 40, "width": 120}, {"height": 60.5, "width": 80}]
+    assert store.save_application_settings({**settings, "beamSections": custom_sections})
+    assert store.application_settings()["beamSections"] == custom_sections
+
+    assert not store.save_application_settings({**settings, "beamSections": [{"height": 0, "width": 50}]})
+    assert not store.save_application_settings({
+        **settings,
+        "beamSections": [{"height": 50, "width": 50}, {"height": 50, "width": 50}],
+    })
+    assert store.application_settings()["beamSections"] == custom_sections

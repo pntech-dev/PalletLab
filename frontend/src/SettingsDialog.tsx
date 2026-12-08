@@ -12,6 +12,11 @@ import {
     Keyboard,
     Database,
     PenTool,
+    ChevronUp,
+    ChevronDown,
+    Pencil,
+    Trash2,
+    Plus,
 } from "lucide-react";
 import { SegmentedControl } from "./design/SegmentedControl";
 import { Button } from "./design/Button";
@@ -26,6 +31,13 @@ import { ModelTransparencyPreview } from "./design/ModelTransparencyPreview";
 import { StorageClearDialog } from "./design/StorageClearDialog";
 import { Tooltip } from "./design/Tooltip";
 import { COMMANDS, DEFAULT_SHORTCUTS, formatShortcut, shortcutFromEvent, type CommandId } from "./shortcuts";
+import {
+    beamSectionId,
+    beamSectionLabel,
+    beamSectionsMatch,
+    DEFAULT_BEAM_SECTIONS,
+    validateBeamSectionInput,
+} from "./beamSections";
 import type { AppSettings } from "./appSettings";
 import type { SolidWorksOptions, UpdateStatus } from "./App";
 
@@ -120,12 +132,20 @@ export function SettingsDialog({
     hasWhatsNew: boolean;
 }) {
     const [draft, setDraft] = useState(settings);
+    const [newSectionHeight, setNewSectionHeight] = useState("");
+    const [newSectionWidth, setNewSectionWidth] = useState("");
+    const [sectionFormError, setSectionFormError] = useState<string | null>(null);
+    const [editingSectionIndex, setEditingSectionIndex] = useState<number | null>(null);
+    const [editSectionHeight, setEditSectionHeight] = useState("");
+    const [editSectionWidth, setEditSectionWidth] = useState("");
+    const [editSectionError, setEditSectionError] = useState<string | null>(null);
     const [hotkeySearch, setHotkeySearch] = useState("");
     const [recording, setRecording] = useState<CommandId | null>(null);
     const recordingRef = useRef(recording);
     recordingRef.current = recording;
     const [hotkeyError, setHotkeyError] = useState("");
     const [resetHotkeysOpen, setResetHotkeysOpen] = useState(false);
+    const [resetSectionsOpen, setResetSectionsOpen] = useState(false);
     const [capturedShortcut, setCapturedShortcut] = useState("");
     const capturedRef = useRef("");
     const parsedCheck = lastUpdateCheck ? new Date(lastUpdateCheck) : null;
@@ -648,6 +668,92 @@ export function SettingsDialog({
         };
     }, [onClose]);
 
+    const addBeamSection = () => {
+        const result = validateBeamSectionInput(
+            newSectionHeight,
+            newSectionWidth,
+            draft.beamSections,
+        );
+        if (!result.ok) {
+            setSectionFormError(result.error);
+            return;
+        }
+        setDraft((current) => ({
+            ...current,
+            beamSections: [...current.beamSections, result.section],
+        }));
+        setNewSectionHeight("");
+        setNewSectionWidth("");
+        setSectionFormError(null);
+    };
+
+    const startEditingSection = (index: number) => {
+        const current = draft.beamSections[index];
+        if (!current) return;
+        setEditingSectionIndex(index);
+        setEditSectionHeight(String(current.height));
+        setEditSectionWidth(String(current.width));
+        setEditSectionError(null);
+    };
+
+    const saveEditedSection = (index: number) => {
+        const result = validateBeamSectionInput(
+            editSectionHeight,
+            editSectionWidth,
+            draft.beamSections,
+            index,
+        );
+        if (!result.ok) {
+            setEditSectionError(result.error);
+            return;
+        }
+        setDraft((current) => ({
+            ...current,
+            beamSections: current.beamSections.map((item, itemIndex) =>
+                itemIndex === index ? result.section : item,
+            ),
+        }));
+        setEditingSectionIndex(null);
+        setEditSectionError(null);
+    };
+
+    const moveBeamSection = (index: number, delta: -1 | 1) => {
+        const target = index + delta;
+        if (target < 0 || target >= draft.beamSections.length) return;
+        setDraft((current) => {
+            const next = [...current.beamSections];
+            const [item] = next.splice(index, 1);
+            next.splice(target, 0, item);
+            return { ...current, beamSections: next };
+        });
+        if (editingSectionIndex === index) setEditingSectionIndex(target);
+        else if (editingSectionIndex === target) setEditingSectionIndex(index);
+    };
+
+    const removeBeamSection = (index: number) => {
+        setDraft((current) => ({
+            ...current,
+            beamSections: current.beamSections.filter((_, itemIndex) => itemIndex !== index),
+        }));
+        if (editingSectionIndex === index) {
+            setEditingSectionIndex(null);
+            setEditSectionError(null);
+        } else if (editingSectionIndex !== null && editingSectionIndex > index) {
+            setEditingSectionIndex(editingSectionIndex - 1);
+        }
+        setSectionFormError(null);
+    };
+
+    const resetBeamSections = () => {
+        setDraft((current) => ({
+            ...current,
+            beamSections: DEFAULT_BEAM_SECTIONS.map((item) => ({ ...item })),
+        }));
+        setEditingSectionIndex(null);
+        setEditSectionError(null);
+        setSectionFormError(null);
+    };
+
     const section = SECTIONS.find((item) => item.id === active)!;
     return (
         <div className="modal-backdrop" role="presentation">
@@ -658,7 +764,7 @@ export function SettingsDialog({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="settings-title"
-                inert={contactOpenError || resetHotkeysOpen || storageClearCategory !== null}
+                inert={contactOpenError || resetHotkeysOpen || resetSectionsOpen || storageClearCategory !== null}
             >
                 <header className="settings-header">
                     <h2 id="settings-title">Настройки Pallet Lab</h2>
@@ -803,6 +909,224 @@ export function SettingsDialog({
                                                 }
                                             />
                                         </div>
+                                    </section>
+                                    <section className="settings-group settings-beam-sections">
+                                        <div className="beam-sections-header">
+                                            <h4>Стандартные сечения бруса</h4>
+                                            <p>
+                                                Доступны в слоях и инструменте изменения сечения (высота × ширина, мм). Пункт «Свой размер» сохраняется всегда.
+                                            </p>
+                                        </div>
+                                        {draft.beamSections.length === 0 ? (
+                                            <p className="beam-sections-empty">
+                                                Список пуст — в редакторе будет доступен только вариант «Свой размер».
+                                            </p>
+                                        ) : (
+                                            <div className="beam-sections-list" role="list" aria-label="Стандартные сечения бруса">
+                                                {draft.beamSections.map((item, index) => {
+                                                    const isEditing = editingSectionIndex === index;
+                                                    const label = beamSectionLabel(item);
+                                                    return (
+                                                        <div className="beam-section-row" role="listitem" key={`${beamSectionId(item)}-${index}`}>
+                                                            {isEditing ? (
+                                                                <div className="beam-section-edit">
+                                                                    <input
+                                                                        type="number"
+                                                                        min="1"
+                                                                        max="5000"
+                                                                        step="any"
+                                                                        aria-label="Высота сечения, мм"
+                                                                        value={editSectionHeight}
+                                                                        onChange={(event) => {
+                                                                            setEditSectionHeight(event.target.value);
+                                                                            setEditSectionError(null);
+                                                                        }}
+                                                                        onKeyDown={(event) => {
+                                                                            if (event.key === "Enter") {
+                                                                                event.preventDefault();
+                                                                                saveEditedSection(index);
+                                                                            } else if (event.key === "Escape") {
+                                                                                event.preventDefault();
+                                                                                event.stopPropagation();
+                                                                                setEditingSectionIndex(null);
+                                                                                setEditSectionError(null);
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                    <span className="beam-section-times" aria-hidden="true">×</span>
+                                                                    <input
+                                                                        type="number"
+                                                                        min="1"
+                                                                        max="5000"
+                                                                        step="any"
+                                                                        aria-label="Ширина сечения, мм"
+                                                                        value={editSectionWidth}
+                                                                        onChange={(event) => {
+                                                                            setEditSectionWidth(event.target.value);
+                                                                            setEditSectionError(null);
+                                                                        }}
+                                                                        onKeyDown={(event) => {
+                                                                            if (event.key === "Enter") {
+                                                                                event.preventDefault();
+                                                                                saveEditedSection(index);
+                                                                            } else if (event.key === "Escape") {
+                                                                                event.preventDefault();
+                                                                                event.stopPropagation();
+                                                                                setEditingSectionIndex(null);
+                                                                                setEditSectionError(null);
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                    <span className="beam-section-unit">мм</span>
+                                                                    <div className="beam-section-actions">
+                                                                        <Tooltip content="Сохранить">
+                                                                            <Button
+                                                                                variant="primary"
+                                                                                className="beam-section-icon-btn"
+                                                                                aria-label={`Сохранить сечение ${label}`}
+                                                                                onClick={() => saveEditedSection(index)}
+                                                                            >
+                                                                                <Check size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                        <Tooltip content="Отмена">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                className="beam-section-icon-btn"
+                                                                                aria-label="Отменить редактирование"
+                                                                                onClick={() => {
+                                                                                    setEditingSectionIndex(null);
+                                                                                    setEditSectionError(null);
+                                                                                }}
+                                                                            >
+                                                                                <X size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                <>
+                                                                    <span className="beam-section-label">{label}</span>
+                                                                    <div className="beam-section-actions">
+                                                                        <Tooltip content="Переместить выше">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                className="beam-section-icon-btn"
+                                                                                aria-label={`Переместить ${label} выше`}
+                                                                                disabled={saving || index === 0}
+                                                                                onClick={() => moveBeamSection(index, -1)}
+                                                                            >
+                                                                                <ChevronUp size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                        <Tooltip content="Переместить ниже">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                className="beam-section-icon-btn"
+                                                                                aria-label={`Переместить ${label} ниже`}
+                                                                                disabled={saving || index === draft.beamSections.length - 1}
+                                                                                onClick={() => moveBeamSection(index, 1)}
+                                                                            >
+                                                                                <ChevronDown size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                        <Tooltip content="Изменить">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                className="beam-section-icon-btn"
+                                                                                aria-label={`Изменить сечение ${label}`}
+                                                                                disabled={saving}
+                                                                                onClick={() => startEditingSection(index)}
+                                                                            >
+                                                                                <Pencil size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                        <Tooltip content="Удалить">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                className="beam-section-icon-btn beam-section-delete-btn"
+                                                                                aria-label={`Удалить сечение ${label}`}
+                                                                                disabled={saving}
+                                                                                onClick={() => removeBeamSection(index)}
+                                                                            >
+                                                                                <Trash2 size={14} aria-hidden="true" />
+                                                                            </Button>
+                                                                        </Tooltip>
+                                                                    </div>
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                        {editSectionError && <p className="error" role="alert">{editSectionError}</p>}
+                                        <div className="beam-sections-footer">
+                                            <div className="beam-sections-add">
+                                                <label>
+                                                    Высота, мм
+                                                    <input
+                                                        type="number"
+                                                        min="1"
+                                                        max="5000"
+                                                        step="any"
+                                                        placeholder="50"
+                                                        value={newSectionHeight}
+                                                        disabled={saving}
+                                                        onChange={(event) => {
+                                                            setNewSectionHeight(event.target.value);
+                                                            setSectionFormError(null);
+                                                        }}
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === "Enter") {
+                                                                event.preventDefault();
+                                                                if (newSectionHeight.trim() && newSectionWidth.trim()) addBeamSection();
+                                                            }
+                                                        }}
+                                                    />
+                                                </label>
+                                                <span className="beam-section-add-times" aria-hidden="true">×</span>
+                                                <label>
+                                                    Ширина, мм
+                                                    <input
+                                                        type="number"
+                                                        min="1"
+                                                        max="5000"
+                                                        step="any"
+                                                        placeholder="150"
+                                                        value={newSectionWidth}
+                                                        disabled={saving}
+                                                        onChange={(event) => {
+                                                            setNewSectionWidth(event.target.value);
+                                                            setSectionFormError(null);
+                                                        }}
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === "Enter") {
+                                                                event.preventDefault();
+                                                                if (newSectionHeight.trim() && newSectionWidth.trim()) addBeamSection();
+                                                            }
+                                                        }}
+                                                    />
+                                                </label>
+                                                <Button
+                                                    variant="secondary"
+                                                    disabled={saving || !newSectionHeight.trim() || !newSectionWidth.trim()}
+                                                    onClick={addBeamSection}
+                                                >
+                                                    <Plus size={14} aria-hidden="true" />
+                                                    Добавить
+                                                </Button>
+                                            </div>
+                                            <Button
+                                                variant="tertiary"
+                                                className="beam-sections-reset"
+                                                disabled={saving || beamSectionsMatch(draft.beamSections, DEFAULT_BEAM_SECTIONS)}
+                                                onClick={() => setResetSectionsOpen(true)}
+                                            >
+                                                Сбросить по умолчанию
+                                            </Button>
+                                        </div>
+                                        {sectionFormError && <p className="error" role="alert">{sectionFormError}</p>}
                                     </section>
                                     <section className="settings-group">
                                         <h4>Автосохранение</h4>
@@ -1682,7 +2006,28 @@ export function SettingsDialog({
                     </Button>
                 </footer>
             </section>
-            {resetHotkeysOpen && <HotkeyResetDialog onClose={() => setResetHotkeysOpen(false)} onConfirm={() => { setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } }); setRecording(null); setHotkeyError(""); setResetHotkeysOpen(false); }} />}
+            {resetHotkeysOpen && (
+                <ConfirmResetDialog
+                    titleId="hotkey-reset-title"
+                    descriptionId="hotkey-reset-description"
+                    title="Сбросить горячие клавиши?"
+                    description="Все назначенные вами комбинации вернутся к значениям по умолчанию."
+                    warningText="Сохранить текущую конфигурацию после сброса невозможно, текущие настройки будут утеряны."
+                    onClose={() => setResetHotkeysOpen(false)}
+                    onConfirm={() => { setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } }); setRecording(null); setHotkeyError(""); setResetHotkeysOpen(false); }}
+                />
+            )}
+            {resetSectionsOpen && (
+                <ConfirmResetDialog
+                    titleId="sections-reset-title"
+                    descriptionId="sections-reset-description"
+                    title="Сбросить стандартные сечения?"
+                    description="Список стандартных сечений бруса вернётся к значениям по умолчанию."
+                    warningText="Добавленные и изменённые вами сечения в этом списке будут удалены. Уже открытые и ранее созданные проекты не будут изменнены и будут работать корректно."
+                    onClose={() => setResetSectionsOpen(false)}
+                    onConfirm={() => { resetBeamSections(); setResetSectionsOpen(false); }}
+                />
+            )}
             {storageClearCategory && <StorageClearDialog category={storageClearCategory} onClose={() => setStorageClearCategory(null)} onConfirm={() => clearStorage(storageClearCategory)} />}
             {contactOpenError ? (
                 <div
@@ -1726,7 +2071,23 @@ export function SettingsDialog({
     );
 }
 
-function HotkeyResetDialog({ onClose, onConfirm }: { onClose: () => void; onConfirm: () => void }) {
+function ConfirmResetDialog({
+    titleId,
+    descriptionId,
+    title,
+    description,
+    warningText,
+    onClose,
+    onConfirm,
+}: {
+    titleId: string;
+    descriptionId: string;
+    title: string;
+    description: string;
+    warningText: string;
+    onClose: () => void;
+    onConfirm: () => void;
+}) {
     const dialog = useRef<HTMLElement>(null);
     useEffect(() => {
         const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1742,10 +2103,10 @@ function HotkeyResetDialog({ onClose, onConfirm }: { onClose: () => void; onConf
         window.addEventListener("keydown", onKey, true);
         return () => { window.removeEventListener("keydown", onKey, true); previous?.focus(); };
     }, [onClose]);
-    return <div className="modal-backdrop contact-error-backdrop" role="presentation"><section ref={dialog} tabIndex={-1} className="modal result-modal" role="alertdialog" aria-modal="true" aria-labelledby="hotkey-reset-title" aria-describedby="hotkey-reset-description">
-        <header className="result-header"><h2 id="hotkey-reset-title">Сбросить горячие клавиши?</h2><Button variant="ghost" aria-label="Закрыть" onClick={onClose}><X size={16} aria-hidden="true" /></Button></header>
-        <p id="hotkey-reset-description">Все назначенные вами комбинации вернутся к значениям по умолчанию.</p>
-        <MessageBox variant="warning" title="Сброс отменить нельзя" text="Сохранить текущую конфигурацию после сброса невозможно, текущие настройки будут утеряны." />
+    return <div className="modal-backdrop contact-error-backdrop" role="presentation"><section ref={dialog} tabIndex={-1} className="modal result-modal" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
+        <header className="result-header"><h2 id={titleId}>{title}</h2><Button variant="ghost" aria-label="Закрыть" onClick={onClose}><X size={16} aria-hidden="true" /></Button></header>
+        <p id={descriptionId}>{description}</p>
+        <MessageBox variant="warning" title="Сброс отменить нельзя" text={warningText} />
         <footer className="modal-actions"><Button variant="secondary" onClick={onClose}>Отменить</Button><Button variant="danger" onClick={onConfirm}>Сбросить</Button></footer>
     </section></div>;
 }

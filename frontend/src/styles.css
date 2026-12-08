@@ -1419,3 +1419,179 @@ fieldset.layer-card-content {
     color: #b23d35;
     font-size: 12px;
 }
+.settings-beam-sections .beam-sections-header {
+    display: grid;
+    gap: 4px;
+}
+.settings-beam-sections .beam-sections-header p {
+    margin: 0;
+}
+.beam-sections-empty {
+    margin: 0;
+    padding: 12px;
+    border: 1px dashed var(--border-default);
+    border-radius: var(--radius-control);
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.beam-sections-list {
+    border: 1px solid var(--color-neutral-200);
+    border-radius: var(--radius-control);
+    background: var(--surface-panel);
+    overflow: hidden;
+}
+.beam-section-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+    padding: 5px 8px 5px 14px;
+    transition: background-color 120ms ease;
+}
+.beam-section-row + .beam-section-row {
+    border-top: 1px solid var(--color-neutral-200);
+}
+.beam-section-row:hover {
+    background: var(--color-neutral-50);
+}
+.beam-section-label {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+.beam-section-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+}
+button.ui-button.beam-section-icon-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 6px;
+}
+.beam-section-row:not(:hover):not(:focus-within) .beam-section-icon-btn {
+    opacity: 0.65;
+}
+.beam-section-delete-btn:hover:not(:disabled) {
+    color: var(--color-red-600);
+    background: var(--color-red-50);
+}
+.beam-section-edit {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+}
+.beam-section-edit input {
+    width: 78px;
+    min-width: 0;
+    height: 30px;
+    min-height: 30px;
+    padding: 4px 10px;
+    box-sizing: border-box;
+    font-size: 13px;
+}
+.beam-section-times,
+.beam-section-unit,
+.beam-section-add-times {
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.beam-section-add-times {
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+}
+.beam-sections-footer {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 2px;
+}
+.beam-sections-add {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+.beam-sections-add label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 96px;
+}
+.beam-sections-add input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 6px 12px;
+}
+.beam-sections-add button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+button.ui-button.beam-sections-reset {
+    padding: 6px 10px;
+    font-size: 13px;
+}
+/* Animations adapted from Lucide Animated (via installIconHoverAnimations). */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-plus {
+        transform-box: view-box;
+        transform-origin: center;
+        animation: viewport-plus 600ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-chevron-up {
+        animation: beam-section-nudge-up 420ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-chevron-down {
+        animation: beam-section-nudge-down 420ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-pencil {
+        transform-box: view-box;
+        transform-origin: center;
+        animation: beam-section-pencil 520ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-trash-2 path:nth-of-type(-n + 2) {
+        animation: viewport-trash-lid 600ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-check {
+        transform-box: view-box;
+        transform-origin: center;
+        animation: beam-section-check 420ms ease-in-out;
+    }
+    .settings-beam-sections button:not(:disabled).is-icon-animating .lucide-x {
+        transform-box: view-box;
+        transform-origin: center;
+        animation: beam-section-x 420ms ease-in-out;
+    }
+}
+@keyframes beam-section-nudge-up {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(-2.5px); }
+}
+@keyframes beam-section-nudge-down {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(2.5px); }
+}
+@keyframes beam-section-pencil {
+    0%, 100% { transform: rotate(0) translate(0, 0); }
+    30% { transform: rotate(-10deg) translate(1px, -1px); }
+    65% { transform: rotate(8deg) translate(-0.5px, 0.5px); }
+}
+@keyframes beam-section-check {
+    0%, 100% { transform: scale(1); }
+    45% { transform: scale(1.18); }
+}
+@keyframes beam-section-x {
+    0%, 100% { transform: rotate(0) scale(1); }
+    45% { transform: rotate(90deg) scale(0.92); }
+}

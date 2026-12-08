@@ -605,12 +605,20 @@ class _WebSettings:
         self._lock = Lock()
         self._recovery_closed = False
 
+    _DEFAULT_BEAM_SECTIONS: tuple[dict[str, float | int], ...] = (
+        {"height": 70, "width": 50},
+        {"height": 25, "width": 100},
+        {"height": 100, "width": 100},
+        {"height": 100, "width": 200},
+    )
+
     _DEFAULTS: dict[str, object] = {
         "drawingSpecification": True, "drawingRequirements": True,
         "partRequirements": DEFAULT_PART_REQUIREMENTS, "assemblyRequirements": DEFAULT_ASSEMBLY_REQUIREMENTS,
         "rounding": "50", "autosaveEnabled": True, "autosaveMinutes": 1,
         "showDimensions": True, "showGrid": True, "camera": "isometric",
         "modelTransparency": 80, "checkUpdates": True, "showStartupWindow": True, "cacheLimitMb": 5000, "logLimitMb": 300,
+        "beamSections": [dict(item) for item in _DEFAULT_BEAM_SECTIONS],
     }
 
     @staticmethod
@@ -628,8 +636,36 @@ class _WebSettings:
         try:
             from win32com.shell import shell, shellcon
             return str(shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0))
-        except (ImportError, OSError):
+        except Exception:
             return str(Path.home() / "Desktop")
+
+    @staticmethod
+    def _valid_beam_sections(value: object) -> bool:
+        import math
+        if not isinstance(value, list) or len(value) > 100:
+            return False
+        seen: set[tuple[float, float]] = set()
+        for item in value:
+            if not isinstance(item, dict):
+                return False
+            height, width = item.get("height"), item.get("width")
+            if isinstance(height, bool) or isinstance(width, bool):
+                return False
+            if not isinstance(height, (int, float)) or not isinstance(width, (int, float)):
+                return False
+            h, w = float(height), float(width)
+            if not (math.isfinite(h) and math.isfinite(w)) or not (1 <= h <= 5000) or not (1 <= w <= 5000):
+                return False
+            if (h, w) in seen:
+                return False
+            seen.add((h, w))
+        return True
+
+    @staticmethod
+    def _copy_beam_sections(value: object) -> list[dict[str, float | int]]:
+        if not isinstance(value, list):
+            return []
+        return [{"height": item["height"], "width": item["width"]} for item in value]
 
     @classmethod
     def _valid_settings(cls, value: object) -> bool:
@@ -647,7 +683,8 @@ class _WebSettings:
                 and type(value.get("cacheLimitMb", 5000)) is int
                 and 100 <= value.get("cacheLimitMb", 5000) <= 50000
                 and type(value.get("logLimitMb", 300)) is int
-                and 1 <= value.get("logLimitMb", 300) <= 50000)
+                and 1 <= value.get("logLimitMb", 300) <= 50000
+                and cls._valid_beam_sections(value.get("beamSections", cls._DEFAULTS["beamSections"])))
 
     def application_settings(self) -> dict[str, object]:
         with self._lock:
@@ -659,9 +696,11 @@ class _WebSettings:
         defaults = {**self._DEFAULTS, "exportDirectory": self._desktop_directory()}
         if self._valid_settings(value):
             result = {key: value.get(key, default) for key, default in defaults.items()}
+            result["beamSections"] = self._copy_beam_sections(result["beamSections"])
             if isinstance(value.get("shortcuts"), dict):
                 result["shortcuts"] = value["shortcuts"]
             return result
+        defaults["beamSections"] = self._copy_beam_sections(defaults["beamSections"])
         return defaults
 
     def save_application_settings(self, value: object) -> bool:
@@ -850,6 +889,7 @@ class _WebSettings:
                 if not isinstance(payload, dict):
                     payload = {}
                 payload["application"] = {key: value.get(key, default) for key, default in self._DEFAULTS.items()}
+                payload["application"]["beamSections"] = self._copy_beam_sections(payload["application"]["beamSections"])
                 payload["application"]["exportDirectory"] = value.get("exportDirectory", self._desktop_directory())
                 if isinstance(value.get("shortcuts"), dict):
                     payload["application"]["shortcuts"] = value["shortcuts"]

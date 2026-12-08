@@ -58,6 +58,13 @@ import { prepareStartupProject } from "./startupProject";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { releaseNotesFor } from "./releaseNotes";
+import {
+    beamSectionOptions,
+    CUSTOM_SECTION_ID,
+    findBeamSectionById,
+    normalizeBeamSections,
+    sectionPresetForDimensions,
+} from "./beamSections";
 import { Button } from "./design/Button";
 import { Checkbox } from "./design/Checkbox";
 import { Combobox } from "./design/Combobox";
@@ -276,25 +283,6 @@ type ProjectHistory = { undo: Project[]; redo: Project[] };
 type Material = { id: string; name: string };
 type BeamSection = { height: number; width: number };
 const BEAM_PREVIEW_DELAY_MS = 300;
-const SECTION_PRESETS = [
-    { id: "70x50", label: "70 × 50 мм", height: 70, width: 50 },
-    { id: "25x100", label: "25 × 100 мм", height: 25, width: 100 },
-    { id: "100x100", label: "100 × 100 мм", height: 100, width: 100 },
-    { id: "100x200", label: "100 × 200 мм", height: 100, width: 200 },
-    { id: "custom", label: "Свой размер" },
-] as const;
-type SectionPresetId = (typeof SECTION_PRESETS)[number]["id"];
-
-function sectionPresetFor(direction: Direction): SectionPresetId {
-    return (
-        SECTION_PRESETS.find(
-            (preset) =>
-                "height" in preset &&
-                preset.height === direction.beam_height &&
-                preset.width === direction.beam_width,
-        )?.id ?? "custom"
-    );
-}
 
 type DimensionTarget = { layerId: string; beamIndex: number };
 type InsertionSlot = {
@@ -1291,8 +1279,7 @@ export function App() {
         height: 70,
         width: 50,
     });
-    const [sectionPreset, setSectionPreset] =
-        useState<SectionPresetId>("70x50");
+    const [sectionPreset, setSectionPreset] = useState<string>("70x50");
     const [sectionPreview, setSectionPreview] = useState<{
         project: Project;
         selectedBeams: ViewportBeam[];
@@ -1673,7 +1660,12 @@ export function App() {
         setCustomLayerSectionIds(
             nextProject.pallet.layers
                 .filter(
-                    (layer) => sectionPresetFor(layer.direction) === "custom",
+                    (layer) =>
+                        sectionPresetForDimensions(
+                            layer.direction.beam_height,
+                            layer.direction.beam_width,
+                            settings.beamSections,
+                        ) === CUSTOM_SECTION_ID,
                 )
                 .map((layer) => layer.id),
         );
@@ -1822,11 +1814,16 @@ export function App() {
                 setImportGuideCompleted(importOnboardingCompleted);
                 setUpdate(updateState);
                 setLastUpdateCheck(updateState.lastCheckedAt ?? null);
-                setSettings({ ...loadedSettings, shortcuts: normalizeShortcuts(loadedSettings.shortcuts) });
-                setStartupOpen(loadedSettings.showStartupWindow !== false);
+                const normalizedSettings: AppSettings = {
+                    ...loadedSettings,
+                    shortcuts: normalizeShortcuts(loadedSettings.shortcuts),
+                    beamSections: normalizeBeamSections(loadedSettings.beamSections),
+                };
+                setSettings(normalizedSettings);
+                setStartupOpen(normalizedSettings.showStartupWindow !== false);
                 const defaultWithSettings = projectWithDefaults(
                     defaultProject as Project,
-                    loadedSettings,
+                    normalizedSettings,
                 );
                 const recovered = loadedSettings.autosaveEnabled
                     ? await api.recovery_project()
@@ -2185,9 +2182,16 @@ export function App() {
     }
 
     function openExportSetup() {
+        const source = project?.step_model?.source ?? "";
+        const nextCadSystem: DrawingCad = /\.(a3d|m3d)$/i.test(source)
+            ? "kompas"
+            : /\.(sldprt|sldasm)$/i.test(source)
+              ? "solidworks"
+              : exportCadSystem;
+        setExportCadSystem(nextCadSystem);
         setExportDirectory(settings.exportDirectory);
         const size = calculation?.snapshot?.pallet?.size;
-        const cadName = exportCadSystem === "solidworks" ? "SolidWorks" : "КОМПАС";
+        const cadName = nextCadSystem === "solidworks" ? "SolidWorks" : "КОМПАС";
         setExportFolderName(size ? `Поддон_${cadName}_${size.length}x${size.width}` : `Поддон_${cadName}`);
         setExportDirectoryError(null);
         setExportSetupOpen(true);
@@ -3487,10 +3491,14 @@ export function App() {
         setProject(changeIndependentPalletMargin(project, index, next));
     }
 
-    function layerSectionPreset(layer: Layer): SectionPresetId {
+    function layerSectionPreset(layer: Layer): string {
         return customLayerSectionIds.includes(layer.id)
-            ? "custom"
-            : sectionPresetFor(layer.direction);
+            ? CUSTOM_SECTION_ID
+            : sectionPresetForDimensions(
+                  layer.direction.beam_height,
+                  layer.direction.beam_width,
+                  settings.beamSections,
+              );
     }
 
     function setRounding(value: "none" | "5" | "50") {
@@ -4137,21 +4145,21 @@ export function App() {
                 <label>
                     Стандартное сечение
                     <Combobox
-                        value={sectionPreset}
-                        options={SECTION_PRESETS.map((preset) => ({
-                            value: preset.id,
-                            label: preset.label,
-                        }))}
+                        value={
+                            sectionPreset === CUSTOM_SECTION_ID
+                                ? CUSTOM_SECTION_ID
+                                : findBeamSectionById(sectionPreset, settings.beamSections)
+                                  ? sectionPreset
+                                  : CUSTOM_SECTION_ID
+                        }
+                        options={beamSectionOptions(settings.beamSections)}
                         onChange={(presetId) => {
                             setSectionPreset(presetId);
-                            const preset = SECTION_PRESETS.find(
-                                (item) => item.id === presetId,
+                            const preset = findBeamSectionById(
+                                presetId,
+                                settings.beamSections,
                             );
-                            if (
-                                preset &&
-                                "height" in preset &&
-                                "width" in preset
-                            ) {
+                            if (preset) {
                                 setSection({
                                     height: preset.height,
                                     width: preset.width,
@@ -4167,7 +4175,10 @@ export function App() {
                             type="number"
                             min="1"
                             value={section.height}
-                            disabled={sectionPreset !== "custom"}
+                            disabled={
+                                sectionPreset !== CUSTOM_SECTION_ID &&
+                                Boolean(findBeamSectionById(sectionPreset, settings.beamSections))
+                            }
                             onChange={(event) =>
                                 setSection({
                                     ...section,
@@ -4182,7 +4193,10 @@ export function App() {
                             type="number"
                             min="1"
                             value={section.width}
-                            disabled={sectionPreset !== "custom"}
+                            disabled={
+                                sectionPreset !== CUSTOM_SECTION_ID &&
+                                Boolean(findBeamSectionById(sectionPreset, settings.beamSections))
+                            }
                             onChange={(event) =>
                                 setSection({
                                     ...section,
@@ -5441,20 +5455,15 @@ export function App() {
                                                                                 disabled={isLocked(
                                                                                     layer.id,
                                                                                 )}
-                                                                                options={SECTION_PRESETS.map(
-                                                                                    (
-                                                                                        preset,
-                                                                                    ) => ({
-                                                                                        value: preset.id,
-                                                                                        label: preset.label,
-                                                                                    }),
+                                                                                options={beamSectionOptions(
+                                                                                    settings.beamSections,
                                                                                 )}
                                                                                 onChange={(
                                                                                     presetId,
                                                                                 ) => {
                                                                                     if (
                                                                                         presetId ===
-                                                                                        "custom"
+                                                                                        CUSTOM_SECTION_ID
                                                                                     ) {
                                                                                         setCustomLayerSectionIds(
                                                                                             (
@@ -5484,20 +5493,11 @@ export function App() {
                                                                                             ),
                                                                                     );
                                                                                     const preset =
-                                                                                        SECTION_PRESETS.find(
-                                                                                            (
-                                                                                                item,
-                                                                                            ) =>
-                                                                                                item.id ===
-                                                                                                presetId,
+                                                                                        findBeamSectionById(
+                                                                                            presetId,
+                                                                                            settings.beamSections,
                                                                                         );
-                                                                                    if (
-                                                                                        preset &&
-                                                                                        "height" in
-                                                                                            preset &&
-                                                                                        "width" in
-                                                                                            preset
-                                                                                    ) {
+                                                                                    if (preset) {
                                                                                         updateLayerDirectionPatch(
                                                                                             index,
                                                                                             {
