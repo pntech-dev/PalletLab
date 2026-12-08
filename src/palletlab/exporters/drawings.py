@@ -80,6 +80,8 @@ def packaging_specification_rows(
     model_name: str,
     *,
     pallet_is_subassembly: bool = True,
+    pallet_designation: str | None = None,
+    equipment_designation: str | None = None,
 ) -> tuple[SpecificationRow, ...]:
     """Describe the pallet components and imported model in the export assembly."""
     def number(value: float) -> str:
@@ -89,13 +91,13 @@ def packaging_specification_rows(
         pallet_dimensions = "×".join(number(value) for value in (
             result.pallet_length, result.pallet_width, result.pallet_height,
         ))
-        pallet_rows = (SpecificationRow(1, "Поддон", pallet_dimensions, 1, "Поддон"),)
+        pallet_rows = (SpecificationRow(1, "Поддон", pallet_dimensions, 1, pallet_designation or "Поддон"),)
     else:
         pallet_rows = assembly_specification_rows(result)
 
     model_designation = Path(model_name).stem
     return (
         *pallet_rows,
-        SpecificationRow(len(pallet_rows) + 1, model_designation, "", 1, model_designation),
+        SpecificationRow(len(pallet_rows) + 1, model_designation, "", 1, equipment_designation or model_designation),
     )
 

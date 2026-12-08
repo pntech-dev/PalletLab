@@ -835,6 +835,20 @@ def test_packaging_scale_uses_full_model_bounds_and_rejects_missing_bounds(tmp_p
     assert 3050 / 20 <= 222  # plan on its own sheet
 
 
+def test_packaging_drawing_displays_model_dimensions(tmp_path):
+    import json
+    from palletlab.exporters.kompas import _add_packaging_dimensions
+
+    model = tmp_path / "УЧ-Поддон.a3d"
+    (tmp_path / ".palletlab-packaging-bounds.json").write_text(
+        json.dumps({"dimensions": [3050, 1600, 2100.125]}), encoding="utf-8"
+    )
+    texts = []
+    document = SimpleNamespace(ksText=lambda *args: texts.append(args[-1]) or 1)
+    _add_packaging_dimensions(document, model)
+    assert texts == ["Габаритные размеры: 3050 × 1600 × 2100.125 мм*"]
+
+
 @pytest.mark.parametrize(
     ("length", "width", "expected_format", "vertical", "sheet_width", "sheet_height"),
     [(1600, 3050, 4, True, 210, 297), (1600, 4000, 4, False, 297, 210),

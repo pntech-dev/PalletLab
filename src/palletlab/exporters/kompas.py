@@ -224,6 +224,8 @@ def _create_drawing(
     # number 0 and some KOMPAS builds also return 0 for its reference, so the
     # return value cannot be interpreted as a failure here.
     document.ksOpenView(0)
+    if packaging:
+        _add_packaging_dimensions(document, model)
     if include_assembly_requirements:
         _add_assembly_technical_requirements(document, kompas, constants)
         _add_assembly_specification(document, specification_rows)
@@ -231,6 +233,15 @@ def _create_drawing(
         _add_part_technical_requirements(document)
     if not document.ksSaveDocument(str(filename)):
         raise DrawingExportError(f"КОМПАС-3D не сохранил {filename.name}.")
+
+
+def _add_packaging_dimensions(document, model: Path) -> None:
+    """Show actual package dimensions in the free area below the views."""
+    dimensions = _packaging_dimensions(model)
+    values = " × ".join(f"{value:.3f}".rstrip("0").rstrip(".") for value in dimensions)
+    if not document.ksText(_TECHNICAL_REQUIREMENTS_LEFT, 115.0, 0.0, _TECHNICAL_REQUIREMENTS_TEXT_HEIGHT,
+                           1.0, 0, f"Габаритные размеры: {values} мм*"):
+        raise DrawingExportError("КОМПАС-3D не создал габаритные размеры упаковочной сборки.")
 
 
 def _add_assembly_technical_requirements(document, kompas, constants) -> None:

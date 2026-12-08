@@ -208,7 +208,8 @@ def _write_packaging_drawing_metadata(
     return metadata
 
 
-def _write_drawing_metadata(directory: Path, result: PalletResult) -> Path:
+def _write_drawing_metadata(directory: Path, result: PalletResult,
+                            parts: dict | None = None, groups: dict | None = None) -> Path:
     """Persist the pallet envelope used to choose the sheet scale and layout."""
     metadata = _drawing_metadata_path(directory)
     payload = {
@@ -226,11 +227,22 @@ def _write_drawing_metadata(directory: Path, result: PalletResult) -> Path:
                 "quantity": row.quantity,
                 "designation": row.designation,
             }
-            for row in assembly_specification_rows(result)
+            for row in _exported_specification_rows(result, parts, groups)
         ],
     }
     metadata.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return metadata
+
+
+def _exported_specification_rows(result: PalletResult, parts: dict | None, groups: dict | None) -> tuple[SpecificationRow, ...]:
+    if parts is None or groups is None:
+        return assembly_specification_rows(result)
+    rows = []
+    for index, (key, filename) in enumerate(parts.items(), start=1):
+        orientation, size_x, size_y, size_z = key
+        length, width = (size_y, size_x) if orientation == "width" else (size_x, size_y)
+        rows.append(SpecificationRow(index, beam_display_name(length, width, size_z), "", len(groups[key]), filename.stem))
+    return tuple(rows)
 
 
 def _resolve_drawing_template(api: dict[str, object], sw, configured_template: str | Path | None) -> Path:
@@ -545,6 +557,7 @@ def _export(
     else:
         from palletlab.exporters.layout import create_layout
         output, packaging_directory = create_layout(parent_directory, project_folder, step_model_path is not None)
+    generated_documents: list[Path] = []
     try:
         groups: dict[tuple[str, float, float, float], list[Beam3D]] = defaultdict(list)
         for beam in result.beams_3d:
@@ -564,6 +577,7 @@ def _export(
                 filename_stem = name_for("part", filename_stem)
             filename = output / f"{filename_stem}.SLDPRT"
             _create_beam(api, sw, templates.part, material, material_library, material_name, length, cross_width, size_z, filename)
+            generated_documents.append(filename)
             parts[key] = filename
 
         if include_assembly:
@@ -574,14 +588,15 @@ def _export(
                 assembly_stem = name_for("assembly", assembly_stem)
             assembly_file = output / f"{assembly_stem}.SLDASM"
             _create_assembly(api, sw, templates.assembly, result, parts, assembly_file)
-            _write_drawing_metadata(output, result)
+            generated_documents.append(assembly_file)
+            _write_drawing_metadata(output, result, parts, groups)
             if step_model_path is not None:
                 if placement_matrix is None:
                     raise SolidWorksExportError("Для модели экспорта не задана матрица размещения STEP-модели.")
                 package_stem = name_for("assembly", "УЧ-Поддон") if name_for else "УЧ-Поддон"
                 if packaging_directory is None:
                     raise SolidWorksExportError("Не создана папка упаковочной сборки.")
-                _create_export_assembly(
+                imported_model = _create_export_assembly(
                     api,
                     sw,
                     templates.assembly,
@@ -592,19 +607,51 @@ def _export(
                     packaging_directory / f"{package_stem}.SLDASM",
                     name_for,
                 )
+                generated_documents.append(packaging_directory / f"{package_stem}.SLDASM")
                 (output / ".palletlab-models.json").write_text(
-                    json.dumps({"assembly": assembly_file.name, "packaging": f"{package_stem}.SLDASM"}),
+                    json.dumps({"assembly": assembly_file.name, "packaging": f"{package_stem}.SLDASM",
+                                "equipment": Path(imported_model).name if imported_model is not None else Path(step_model_path).name}),
                     encoding="utf-8",
                 )
+        # pythonnet returns an untyped __ComObject for GetOpenDocumentByName;
+        # use IDispatch so GetSaveFlag and GetTitle are accessible.
+        try:
+            cleanup_sw = api["win32"].GetActiveObject("SldWorks.Application") if "win32" in api else sw
+            _close_saved_generated_documents(cleanup_sw, generated_documents)
+        except Exception:
+            LOGGER.warning("cad.cleanup.unavailable", exc_info=True)
         return output
     except Exception as exc:
         if preserve_on_error:
+            locations = str(output)
+            if packaging_directory is not None and packaging_directory != output and packaging_directory.exists():
+                locations += f"; {packaging_directory}"
             raise SolidWorksExportError(
                 f"Не удалось сохранить файлы в папку PDM: {exc}\n"
-                f"Частично созданные файлы оставлены в папке: {output}"
+                f"Частично созданные файлы оставлены в папке: {locations}"
             ) from exc
         shutil.rmtree(output, ignore_errors=True)
         raise
+
+
+def _close_saved_generated_documents(sw, paths: Sequence[Path]) -> None:
+    """Close saved generated parts while keeping assemblies and drawings open."""
+    _flag_methods(sw, "GetOpenDocumentByName", "CloseDoc")
+    for path in reversed(paths):
+        if path.suffix.casefold() != ".sldprt":
+            continue
+        try:
+            document = sw.GetOpenDocumentByName(str(path))
+            if document is None:
+                continue
+            _flag_methods(document, "GetSaveFlag", "GetTitle")
+            if document.GetSaveFlag():
+                LOGGER.info("cad.cleanup.skipped_dirty path=%s", path)
+                continue
+            sw.CloseDoc(document.GetTitle())
+            LOGGER.info("cad.cleanup.closed path=%s", path)
+        except Exception:
+            LOGGER.warning("cad.cleanup.failed path=%s", path, exc_info=True)
 
 
 def _resolve_templates(api: dict[str, object], sw, configured_templates, include_assembly: bool = True) -> TemplatePaths:
@@ -769,18 +816,39 @@ def _ensure_material_library_is_configured(api: dict[str, object], sw, library: 
 
 
 def _save(api, model, filename: Path) -> None:
+    if not filename.parent.is_dir():
+        raise SolidWorksExportError(f"Папка для сохранения больше недоступна: {filename.parent}.")
+    if filename.exists():
+        raise SolidWorksExportError(f"Файл уже существует, сохранение отменено: {filename}.")
     _flag_methods(model, "ClearSelection2", "EditRebuild3")
     model.ClearSelection2(True)
     model.EditRebuild3()
-    version = api["Convert"].ToInt32(api["const"]["save_version"].swSaveAsCurrentVersion)
-    options = api["Convert"].ToInt32(api["const"]["save_options"].swSaveAsOptions_Silent)
+    version = int(api["Convert"].ToInt32(api["const"]["save_version"].swSaveAsCurrentVersion))
+    options = int(api["Convert"].ToInt32(api["const"]["save_options"].swSaveAsOptions_Silent))
     if hasattr(model, "_FlagAsMethod"):
-        _flag_methods(model, "SaveAs3")
-        model.SaveAs3(str(filename), version, options)
+        extension = model.Extension
+        _flag_methods(extension, "SaveAs")
+        byref_i4 = api["pythoncom"].VT_BYREF | api["pythoncom"].VT_I4
+        errors = api["win32"].VARIANT(byref_i4, 0)
+        warnings = api["win32"].VARIANT(byref_i4, 0)
+        export_data = api["win32"].VARIANT(api["pythoncom"].VT_DISPATCH, None)
+        try:
+            saved = extension.SaveAs(str(filename), version, options, export_data, errors, warnings)
+        except Exception as exc:
+            LOGGER.exception("cad.save.failed path=%s", filename)
+            raise SolidWorksExportError(f"Ошибка SolidWorks при сохранении {filename}: {exc}") from exc
+        LOGGER.info("cad.save path=%s saved=%s errors=%s warnings=%s", filename, saved, errors.value, warnings.value)
+        if not saved:
+            raise SolidWorksExportError(
+                f"SolidWorks не сохранил файл {filename} "
+                f"(код ошибки: {errors.value}, предупреждения: {warnings.value})."
+            )
     else:
         extension = model.Extension
         _flag_methods(extension, "SaveAs")
-        extension.SaveAs(str(filename), version, options, None)
+        saved = extension.SaveAs(str(filename), version, options, None)
+        if saved is False:
+            raise SolidWorksExportError(f"SolidWorks не сохранил файл {filename}.")
     if not filename.exists():
         raise SolidWorksExportError(f"SolidWorks не сохранил файл {filename.name}.")
 
@@ -867,7 +935,7 @@ def _create_export_assembly(
     placement_matrix: Sequence[Sequence[float]],
     filename: Path,
     name_for: Callable[[str, str], str] | None = None,
-) -> None:
+) -> Path:
     started = time.perf_counter()
     if not pallet_assembly.is_file():
         raise SolidWorksExportError(f"Модель поддона не найдена: {pallet_assembly}")
@@ -932,6 +1000,7 @@ def _create_export_assembly(
         LOGGER.debug("SolidWorks does not support optional package-assembly view fitting.", exc_info=True)
     _save(api, assembly, filename)
     LOGGER.info("cad.package.saved duration_ms=%d", round((time.perf_counter() - started) * 1000))
+    return Path(imported_part)
 
 
 def _import_step_model(

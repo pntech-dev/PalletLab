@@ -337,8 +337,15 @@ class WebApplicationApi:
         service = ApplicationService()
         if project_folder is None:
             return service.export_kompas(project, directory, include_assembly, include_export_model)
-        return service.export_kompas(project, directory, include_assembly, include_export_model, project_folder,
-                                     **({"history": history} if history is not None else {}))
+        response = service.export_kompas(project, directory, include_assembly, include_export_model, project_folder,
+                                         **({"history": history} if history is not None else {}))
+        self._remember_exported_project(response)
+        return response
+
+    def _remember_exported_project(self, response: dict[str, Any]) -> None:
+        path = response.get("projectPath")
+        if response.get("ok") and isinstance(path, str) and path:
+            self._settings.remember_recent_project(path)
 
     def discover_cad_templates(self, current: object) -> dict[str, Any]:
         return {"ok": True, **discover_solidworks_paths(current)}
@@ -396,14 +403,17 @@ class WebApplicationApi:
                 notified = True
 
         if self._window is None:
-            return service.export_solidworks(project, directory, options, include_assembly, include_export_model,
-                                             **({"project_folder": project_folder} if project_folder is not None else {}),
-                                             **({"history": history} if history is not None else {}))
+            response = service.export_solidworks(project, directory, options, include_assembly, include_export_model,
+                                                 **({"project_folder": project_folder} if project_folder is not None else {}),
+                                                 **({"history": history} if history is not None else {}))
+            self._remember_exported_project(response)
+            return response
         response = service.export_solidworks(
             project, directory, options, include_assembly, include_export_model, on_warning=notify_warning,
             **({"project_folder": project_folder} if project_folder is not None else {}),
             **({"history": history} if history is not None else {})
         )
+        self._remember_exported_project(response)
         return {**response, "warningsNotified": notified}
 
     def select_drawing_template(self, cad: object) -> dict[str, Any]:

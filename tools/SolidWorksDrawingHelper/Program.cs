@@ -57,6 +57,7 @@ try
     var hasTechnicalRequirements = hasAssemblyRequirements || hasPartRequirements;
     var errors = 0;
     var warnings = 0;
+    var modelWasOpen = sw.GetOpenDocumentByName(modelPath) is not null;
     var model = sw.OpenDoc6(modelPath, documentType, (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref errors, ref warnings);
     if (model is null)
         throw new InvalidOperationException($"SolidWorks could not open model (errors={errors}, warnings={warnings}).");
@@ -72,9 +73,10 @@ try
     var paperSize = Convert.ToInt32(templateSize.GetValue(0));
     var paperWidth = Convert.ToDouble(templateSize.GetValue(1));
     var paperHeight = Convert.ToDouble(templateSize.GetValue(2));
-    if (sw.NewDocument(drawingTemplate, paperSize, paperWidth, paperHeight) is null)
+    var newDrawing = sw.NewDocument(drawingTemplate, paperSize, paperWidth, paperHeight);
+    if (newDrawing is null)
         throw new InvalidOperationException("SolidWorks did not create a drawing document.");
-    var drawing = (DrawingDoc)(sw.IActiveDoc2 ?? throw new InvalidOperationException("Drawing document is not active."));
+    var drawing = (DrawingDoc)newDrawing;
     var sheet = (Sheet)drawing.GetCurrentSheet();
     EnsureTemplateSheetFormat(drawing, sheet, drawingTemplate);
     var drawingModel = (ModelDoc2)drawing;
@@ -120,6 +122,17 @@ try
     drawingModel.SaveAs3(Path.GetFullPath(args[2]), (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent);
     if (!File.Exists(args[2]))
         throw new InvalidOperationException("SolidWorks did not save the drawing.");
+    // Keep drawings and assemblies open. Close only an unmodified part that
+    // this helper itself opened while creating its drawing.
+    try
+    {
+        if (hasPartRequirements && !modelWasOpen && !model.GetSaveFlag())
+            sw.CloseDoc(model.GetTitle());
+    }
+    catch (Exception cleanupError)
+    {
+        Console.Error.WriteLine($"Не удалось освободить документы SolidWorks: {cleanupError.Message}");
+    }
     Console.WriteLine(args[2]);
     return 0;
 }
@@ -413,28 +426,32 @@ static void CreatePackagingViews(DrawingDoc drawing, ModelDoc2 drawingModel, Mod
     front.UseSheetScale = 1;
     right.UseSheetScale = 1;
     drawingModel.ForceRebuild3(false);
-    var frontSize = GetUnscaledViewSize(front);
-    var rightSize = GetUnscaledViewSize(right);
+    var packageSize = GetAssemblyDimensions(model);
     var second = AddPlanSheet(drawing, first, drawingTemplate);
     second.SetScale(1, 1, true, false);
     var top = drawing.CreateDrawViewFromModelView3(modelPath, ResolveStandardViewName(model, "top", "сверх"), 0, 0, 0)
         ?? throw new InvalidOperationException("SolidWorks не создал вид упаковочной сборки сверху.");
     top.UseSheetScale = 1;
     drawingModel.ForceRebuild3(false);
-    var topSize = GetUnscaledViewSize(top);
     var availableWidth = sheetWidth - WorkingLeftMargin - WorkingRightMargin;
     var elevationHeight = sheetHeight - TechnicalRequirementsLowerReserve - WorkingUpperMargin;
     var planHeight = sheetHeight - WorkingLowerReserve - WorkingUpperMargin;
     var scale = AllowedDrawingScales().FirstOrDefault(candidate =>
     {
         var factor = candidate.Numerator / candidate.Denominator;
-        return (frontSize.Width + rightSize.Width) * factor + ProjectedViewGap <= availableWidth
-            && Math.Max(frontSize.Height, rightSize.Height) * factor <= elevationHeight
-            && topSize.Width * factor <= availableWidth && topSize.Height * factor <= planHeight;
+        return (packageSize.X + packageSize.Z) * factor + ProjectedViewGap + ManualAnnotationReserve <= availableWidth
+            && packageSize.Y * factor + ManualAnnotationReserve <= elevationHeight;
     });
     if (scale == default)
         throw new InvalidOperationException("Не удалось подобрать масштаб для упаковочного чертежа.");
-    second.SetScale(scale.Numerator, scale.Denominator, true, false);
+    var planScale = AllowedDrawingScales().FirstOrDefault(candidate =>
+    {
+        var factor = candidate.Numerator / candidate.Denominator;
+        return packageSize.X * factor <= availableWidth && packageSize.Z * factor <= planHeight;
+    });
+    if (planScale == default)
+        throw new InvalidOperationException("Не удалось подобрать масштаб вида упаковки сверху.");
+    second.SetScale(planScale.Numerator, planScale.Denominator, true, false);
     top.UseSheetScale = 1;
     top.Position = new[] { WorkingLeftMargin + availableWidth / 2d, WorkingLowerReserve + planHeight / 2d };
     drawingModel.ForceRebuild3(false);
@@ -445,14 +462,117 @@ static void CreatePackagingViews(DrawingDoc drawing, ModelDoc2 drawingModel, Mod
     front.UseSheetScale = 1;
     right.UseSheetScale = 1;
     var ratio = scale.Numerator / scale.Denominator;
-    var groupWidth = (frontSize.Width + rightSize.Width) * ratio + ProjectedViewGap;
+    var groupWidth = (packageSize.X + packageSize.Z) * ratio + ProjectedViewGap + ManualAnnotationReserve;
     var left = WorkingLeftMargin + (availableWidth - groupWidth) / 2d;
-    var centerY = TechnicalRequirementsLowerReserve + elevationHeight / 2d;
-    front.Position = new[] { left + frontSize.Width * ratio / 2d, centerY };
-    right.Position = new[] { left + frontSize.Width * ratio + ProjectedViewGap + rightSize.Width * ratio / 2d, centerY };
+    var centerY = TechnicalRequirementsLowerReserve + (elevationHeight + ManualAnnotationReserve) / 2d;
+    front.Position = new[] { left + packageSize.X * ratio / 2d, centerY };
+    right.Position = new[] { left + packageSize.X * ratio + ProjectedViewGap + packageSize.Z * ratio / 2d, centerY };
     if (!right.AlignWithView((int)swAlignViewTypes_e.swAlignViewHorizontalCenter, front))
         throw new InvalidOperationException("SolidWorks не выровнял виды упаковочной сборки.");
     drawingModel.ForceRebuild3(false);
+    AddPackagingOverallDimensions(drawing, front, right, packageSize);
+}
+
+static void AddPackagingOverallDimensions(DrawingDoc drawing, SolidWorks.Interop.sldworks.View front,
+    SolidWorks.Interop.sldworks.View right, AssemblyEnvelope dimensions)
+{
+    var frontMin = ProjectPoint(front, dimensions.MinPoints[0]);
+    var frontMax = ProjectPoint(front, dimensions.MaxPoints[0]);
+    var sideMin = ProjectPoint(right, dimensions.MinPoints[2]);
+    var sideMax = ProjectPoint(right, dimensions.MaxPoints[2]);
+    var bottom = ProjectPoint(right, dimensions.MinPoints[1]);
+    var top = ProjectPoint(right, dimensions.MaxPoints[1]);
+    var frontBox = ProjectEnvelope(front, dimensions);
+    var sideBox = ProjectEnvelope(right, dimensions);
+    CreateReferenceLinearDimension(drawing, frontMin.X, frontBox.Bottom - 0.015, frontMax.X, frontBox.Bottom - 0.015,
+        frontMin.X, frontMin.Y, frontMax.X, frontMax.Y, dimensions.X * 1000d, 0d);
+    CreateReferenceLinearDimension(drawing, sideMin.X, sideBox.Bottom - 0.015, sideMax.X, sideBox.Bottom - 0.015,
+        sideMin.X, sideMin.Y, sideMax.X, sideMax.Y, dimensions.Z * 1000d, 0d);
+    CreateReferenceLinearDimension(drawing, sideBox.Right + 0.015, bottom.Y, sideBox.Right + 0.015, top.Y,
+        bottom.X, bottom.Y, top.X, top.Y, dimensions.Y * 1000d, Math.PI / 2d);
+}
+
+static (double X, double Y) ProjectPoint(SolidWorks.Interop.sldworks.View view, double[] point)
+{
+    if (view.ModelToViewTransform?.ArrayData is not Array data || data.Length < 13)
+        throw new InvalidOperationException("Не удалось определить преобразование вида упаковки.");
+    var m = Enumerable.Range(0, 13).Select(i => Convert.ToDouble(data.GetValue(i))).ToArray();
+    return ((point[0] * m[0] + point[1] * m[3] + point[2] * m[6]) * m[12] + m[9],
+            (point[0] * m[1] + point[1] * m[4] + point[2] * m[7]) * m[12] + m[10]);
+}
+
+static (double Left, double Bottom, double Right, double Top) ProjectEnvelope(
+    SolidWorks.Interop.sldworks.View view, AssemblyEnvelope envelope)
+{
+    var corners = from x in new[] { envelope.Min[0], envelope.Max[0] }
+                  from y in new[] { envelope.Min[1], envelope.Max[1] }
+                  from z in new[] { envelope.Min[2], envelope.Max[2] }
+                  select ProjectPoint(view, new[] { x, y, z });
+    var points = corners.ToArray();
+    return (points.Min(p => p.X), points.Min(p => p.Y), points.Max(p => p.X), points.Max(p => p.Y));
+}
+
+static AssemblyEnvelope GetAssemblyDimensions(ModelDoc2 model)
+{
+    var components = ((AssemblyDoc)model).GetComponents(false) as Array
+        ?? throw new InvalidOperationException("SolidWorks не предоставил компоненты упаковочной сборки.");
+    var min = new[] { double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity };
+    var max = new[] { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
+    var minPoints = new double[3][];
+    var maxPoints = new double[3][];
+    var bodyCount = 0;
+    foreach (var item in components)
+    {
+        if (item is not Component2 component)
+            throw new InvalidOperationException("SolidWorks вернул неполный список компонентов упаковки.");
+        var state = component.GetSuppression2();
+        if (state == 0 || component.IsHidden(false))
+            continue;
+        if (state is not (1 or 2 or 3 or 4))
+            throw new InvalidOperationException($"Неизвестное состояние компонента упаковки: {state}.");
+        var name = component.GetPathName();
+        var type = Path.GetExtension(name);
+        if (type.Equals(".sldasm", StringComparison.OrdinalIgnoreCase))
+            continue;
+        if (!type.Equals(".sldprt", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Не удалось определить тип компонента для расчёта габаритов: {name}");
+        if (component.Transform2?.ArrayData is not Array transform || transform.Length < 13)
+            throw new InvalidOperationException($"Не определено положение компонента: {name}");
+        var m = Enumerable.Range(0, 13).Select(i => Convert.ToDouble(transform.GetValue(i))).ToArray();
+        var bodiesFound = 0;
+        foreach (var kind in new[] { (int)swBodyType_e.swSolidBody, (int)swBodyType_e.swSheetBody })
+        {
+            object bodyInfo = null!;
+            if (component.GetBodies3(kind, out bodyInfo) is not Array bodies)
+                continue;
+            foreach (var value in bodies)
+            {
+                if (value is not Body2 body)
+                    throw new InvalidOperationException($"SolidWorks не предоставил тело компонента: {name}");
+                bodiesFound++;
+                bodyCount++;
+                for (var axis = 0; axis < 3; axis++)
+                {
+                    foreach (var sign in new[] { -1d, 1d })
+                    {
+                        if (!body.GetExtremePoint(sign * m[axis] * m[12], sign * m[3 + axis] * m[12],
+                                sign * m[6 + axis] * m[12], out var x, out var y, out var z))
+                            throw new InvalidOperationException($"Не удалось определить габарит компонента: {name}");
+                        var point = Enumerable.Range(0, 3).Select(i =>
+                            (x * m[i] + y * m[3 + i] + z * m[6 + i]) * m[12] + m[9 + i]).ToArray();
+                        var coordinate = point[axis];
+                        if (coordinate < min[axis]) { min[axis] = coordinate; minPoints[axis] = point; }
+                        if (coordinate > max[axis]) { max[axis] = coordinate; maxPoints[axis] = point; }
+                    }
+                }
+            }
+        }
+        if (bodiesFound == 0 && !Path.GetFileName(name).StartsWith("eBom-FreeParts", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"SolidWorks не предоставил геометрию компонента: {name}");
+    }
+    if (bodyCount == 0 || Enumerable.Range(0, 3).Any(i => !double.IsFinite(min[i]) || !double.IsFinite(max[i]) || max[i] <= min[i]))
+        throw new InvalidOperationException("Не удалось определить габариты упаковочной сборки.");
+    return new AssemblyEnvelope(min, max, minPoints, maxPoints);
 }
 
 static (double Width, double Height) GetUnscaledViewSize(SolidWorks.Interop.sldworks.View view)
@@ -818,6 +938,13 @@ sealed class PalletEnvelope
     public double Length { get; init; }
     public double Width { get; init; }
     public double Height { get; init; }
+}
+
+sealed record AssemblyEnvelope(double[] Min, double[] Max, double[][] MinPoints, double[][] MaxPoints)
+{
+    public double X => Max[0] - Min[0];
+    public double Y => Max[1] - Min[1];
+    public double Z => Max[2] - Min[2];
 }
 
 sealed record PalletViewLayout(

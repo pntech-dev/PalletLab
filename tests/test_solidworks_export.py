@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 import pytest
 
@@ -29,6 +30,91 @@ def _result():
     length = DirectionInput(70, 50, (1000,), 100, 100, 100, 100)
     width = DirectionInput(80, 60, (800,), 100, 100, 100, 100)
     return build_pallet(calculate_direction(length), calculate_direction(width))
+
+
+def test_cleanup_closes_only_saved_documents_created_by_export(tmp_path):
+    from palletlab.exporters.solidworks import _close_saved_generated_documents
+
+    class Document:
+        def __init__(self, title, dirty):
+            self.title, self.dirty = title, dirty
+
+        def GetSaveFlag(self):
+            return self.dirty
+
+        def GetTitle(self):
+            return self.title
+
+    class SolidWorks:
+        def __init__(self):
+            self.closed = []
+
+        def GetOpenDocumentByName(self, path):
+            return documents.get(path)
+
+        def CloseDoc(self, title):
+            self.closed.append(title)
+
+    part = tmp_path / "part.SLDPRT"
+    assembly = tmp_path / "assembly.SLDASM"
+    dirty = tmp_path / "modified.SLDPRT"
+    drawing = tmp_path / "drawing.SLDDRW"
+    documents = {str(part): Document("part", False), str(assembly): Document("assembly", False),
+                 str(dirty): Document("modified", True), str(drawing): Document("drawing", False)}
+    sw = SolidWorks()
+    _close_saved_generated_documents(sw, [part, assembly, dirty, drawing])
+    assert sw.closed == ["part"]
+
+
+def test_solidworks_save_reports_api_error_and_does_not_overwrite(tmp_path):
+    from types import SimpleNamespace
+    from palletlab.exporters.solidworks import _save, SolidWorksExportError
+
+    class Variant:
+        def __init__(self, _kind, value):
+            self.kind = _kind
+            self.value = value
+
+    class Extension:
+        def _FlagAsMethod(self, _name):
+            pass
+
+        def SaveAs(self, _path, _version, _options, _data, errors, warnings):
+            assert _data.kind == 9 and _data.value is None
+            assert type(_version) is int and type(_options) is int
+            errors.value = 16
+            warnings.value = 2
+            return False
+
+    class Model:
+        def __init__(self):
+            self.Extension = Extension()
+
+        def _FlagAsMethod(self, _name):
+            pass
+
+        def ClearSelection2(self, _value):
+            pass
+
+        def EditRebuild3(self):
+            pass
+
+    api = {
+        "Convert": SimpleNamespace(ToInt32=int),
+        "const": {"save_version": SimpleNamespace(swSaveAsCurrentVersion=0),
+                  "save_options": SimpleNamespace(swSaveAsOptions_Silent=1)},
+        "pythoncom": SimpleNamespace(VT_BYREF=0x4000, VT_I4=3, VT_DISPATCH=9),
+        "win32": SimpleNamespace(VARIANT=Variant),
+    }
+    filename = tmp_path / "100007912.SLDASM"
+    with pytest.raises(SolidWorksExportError, match="код ошибки: 16, предупреждения: 2"):
+        _save(api, Model(), filename)
+    filename.write_text("existing")
+    with pytest.raises(SolidWorksExportError, match="Файл уже существует"):
+        _save(api, Model(), filename)
+    assert filename.read_text() == "existing"
+    with pytest.raises(SolidWorksExportError, match="Папка для сохранения больше недоступна"):
+        _save(api, Model(), tmp_path / "missing" / filename.name)
 
 
 def test_export_directory_is_created_inside_chosen_parent_and_does_not_overwrite(tmp_path):
@@ -83,6 +169,8 @@ def test_export_uses_russian_names_for_solidworks_parts_and_assembly(tmp_path, m
         assert filename.name.startswith(("Брус_", "Доска_"))
     assert created_assemblies[0].name.startswith("Поддон_")
     assert " " not in created_assemblies[0].name
+    rows = json.loads((output / ".palletlab-drawing.json").read_text(encoding="utf-8"))["specification"]
+    assert {row["designation"] for row in rows} == {filename.stem for *_, filename in created_parts}
 
 
 def test_export_uses_pdm_codes_for_parts_and_assembly(tmp_path, monkeypatch):
@@ -97,11 +185,15 @@ def test_export_uses_pdm_codes_for_parts_and_assembly(tmp_path, monkeypatch):
     counter = iter(range(20001, 21000))
     def names(kind, _):
         return "10001" if kind == "assembly" else str(next(counter))
-    solidworks._export({"SldWorks": lambda: SimpleNamespace()}, _result(), tmp_path, (None, None),
-                       get_material("pine"), tmp_path, "Сосна", name_for=names)
+    output = solidworks._export({"SldWorks": lambda: SimpleNamespace()}, _result(), tmp_path, (None, None),
+                                get_material("pine"), tmp_path, "Сосна", name_for=names)
     assert parts and all(path.stem.isdigit() and path.suffix == ".SLDPRT" for path in parts)
     assert assemblies[0][1].name == "10001.SLDASM"
     assert set(assemblies[0][0].values()) == set(parts)
+    rows = json.loads((output / ".palletlab-drawing.json").read_text(encoding="utf-8"))["specification"]
+    assert {row["designation"] for row in rows} == {path.stem for path in parts}
+    assert all(row["name"].startswith(("Брус", "Доска")) for row in rows)
+    assert sum(row["quantity"] for row in rows) == len(_result().beams_3d)
 
 
 def test_structured_export_places_packaging_in_separate_folder(tmp_path, monkeypatch):
@@ -121,6 +213,27 @@ def test_structured_export_places_packaging_in_separate_folder(tmp_path, monkeyp
     assert output == tmp_path / "Проект" / "Поддон"
     assert packages[0][0].parent == output
     assert packages[0][1].parent == tmp_path / "Проект" / "УЧ-Поддон"
+
+
+def test_packaging_manifest_records_actual_pdm_equipment_name(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.exporters import solidworks
+
+    monkeypatch.setattr(solidworks, "_resolve_templates", lambda *_: SimpleNamespace(part=tmp_path, assembly=tmp_path))
+    monkeypatch.setattr(solidworks, "_ensure_material_library_is_configured", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_beam", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_assembly", lambda *_: None)
+    monkeypatch.setattr(solidworks, "_create_export_assembly", lambda *args: tmp_path / "300.SLDPRT")
+    numbers = iter(("100", "101", "102", "103", "104", "105", "106", "107", "108", "109"))
+    output = solidworks._export(
+        {"SldWorks": lambda: SimpleNamespace()}, _result(), tmp_path, (None, None), get_material("pine"),
+        tmp_path, "Сосна", step_model_path=tmp_path / "source.step", placement_matrix=((1,),),
+        name_for=lambda *_: next(numbers), project_folder="Заказ",
+    )
+    manifest = json.loads((output / ".palletlab-models.json").read_text(encoding="utf-8"))
+    assert manifest["assembly"].endswith(".SLDASM")
+    assert manifest["assembly"].split(".")[0].isdigit()
+    assert manifest["equipment"] == "300.SLDPRT"
 
 
 def test_pdm_number_failure_falls_back_to_original_names(tmp_path, monkeypatch):

@@ -202,6 +202,22 @@ def test_web_api_passes_history_to_structured_export(monkeypatch, tmp_path, cad)
     assert received[0]["history"] == history
 
 
+@pytest.mark.parametrize("cad", ["kompas", "solidworks"])
+def test_exported_project_is_added_to_recent_projects(monkeypatch, tmp_path, cad) -> None:
+    api = WebApplicationApi()
+    api._settings = _WebSettings(tmp_path / "settings.json")
+    project_path = tmp_path / "Поддон_3100x1800.palletlab.json"
+    project_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(f"palletlab.desktop.web_host.ApplicationService.export_{cad}",
+                        lambda _service, *args, **kwargs: {"ok": True, "projectPath": str(project_path)})
+    if cad == "kompas":
+        response = api.export_kompas({}, True, str(tmp_path), False, "")
+    else:
+        response = api.export_solidworks({}, {}, True, str(tmp_path), False, "")
+    assert response["ok"]
+    assert api.recent_projects()[0]["path"] == str(project_path)
+
+
 def test_web_api_passes_pallet_model_selection_to_solidworks_export(monkeypatch, tmp_path) -> None:
     api = WebApplicationApi()
     options = {"partTemplate": "part.prtdot"}

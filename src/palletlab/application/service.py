@@ -40,13 +40,14 @@ from palletlab.exporters.solidworks import create_drawings as create_solidworks_
 LOGGER = logging.getLogger(__name__)
 
 
-def _save_exported_project(state: ProjectState, output: Path, history: object | None) -> Path:
+def _save_exported_project(state: ProjectState, output: Path, history: object | None,
+                           length: float, width: float) -> Path:
     """Save beside the structured CAD folders without replacing existing projects."""
     root = output.parent
     index = 1
     while True:
         suffix = "" if index == 1 else f" ({index})"
-        destination = root / f"Проект{suffix}.palletlab.json"
+        destination = root / f"Поддон_{length:g}x{width:g}{suffix}.palletlab.json"
         try:
             with destination.open("xb"):
                 pass
@@ -519,7 +520,8 @@ class ApplicationService:
         response: dict[str, Any] = {"ok": True, "output": str(output)}
         if project_folder is not None:
             try:
-                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history))
+                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history,
+                                                                     result.pallet_length, result.pallet_width))
             except (OSError, ProjectPersistenceError) as exc:
                 LOGGER.exception("cad.export_project_save.failed")
                 return {"ok": False, "output": str(output), "error": f"Модели сохранены в {output}, но не удалось сохранить проект: {exc}"}
@@ -614,7 +616,8 @@ class ApplicationService:
         response: dict[str, Any] = {"ok": True, "output": str(output)}
         if project_folder is not None:
             try:
-                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history))
+                response["projectPath"] = str(_save_exported_project(project_from_dict(project), Path(output), history,
+                                                                     result.pallet_length, result.pallet_width))
             except (OSError, ProjectPersistenceError) as exc:
                 LOGGER.exception("cad.export_project_save.failed")
                 return {"ok": False, "output": str(output), "warnings": warnings,
@@ -669,20 +672,35 @@ class ApplicationService:
             package_directory = Path(model_directory).parent / "УЧ-Поддон" if structured else Path(model_directory)
             model_path = package_directory / f"УЧ-Поддон{extension}"
             manifest_path = Path(model_directory) / ".palletlab-models.json"
+            pallet_designation = None
+            equipment_designation = None
             if cad == "solidworks" and manifest_path.is_file():
                 try:
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     package_name = manifest.get("packaging")
                     if isinstance(package_name, str) and Path(package_name).name == package_name:
                         model_path = package_directory / package_name
+                    for field in ("assembly", "equipment"):
+                        name = manifest.get(field)
+                        if isinstance(name, str) and Path(name).name == name:
+                            if field == "assembly":
+                                pallet_designation = Path(name).stem
+                            else:
+                                equipment_designation = Path(name).stem
                 except (OSError, ValueError, AttributeError):
                     LOGGER.warning("Could not read exported model names", exc_info=True)
+            elif cad == "kompas":
+                pallet_model = next(iter(sorted(Path(model_directory).glob("Поддон_*.a3d"))), None)
+                if pallet_model is not None:
+                    pallet_designation = pallet_model.stem
             if not model_path.is_file():
                 model_path = package_directory / f"Модель_экспорта{extension}"
             specification_rows = packaging_specification_rows(
                 result,
                 source_path.name,
                 pallet_is_subassembly=True,
+                pallet_designation=pallet_designation,
+                equipment_designation=equipment_designation,
             )
         try:
             create = create_solidworks_drawings if cad == "solidworks" else create_kompas_drawings
