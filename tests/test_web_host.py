@@ -48,9 +48,9 @@ def test_asset_server_keeps_original_bundle_during_rebuild(tmp_path) -> None:
     try:
         chunk.unlink()
         (root / "index.html").write_text("new index", encoding="utf-8")
-        with urlopen(base_url) as response:
+        with urlopen(base_url) as response:  # noqa: S310 - loopback URL built by the server under test
             assert response.read() == b"old index"
-        with urlopen(base_url + "assets/model-old.js") as response:
+        with urlopen(base_url + "assets/model-old.js") as response:  # noqa: S310 - loopback URL built by the server under test
             assert response.read() == b"old module"
     finally:
         server._server.shutdown()

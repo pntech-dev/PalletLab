@@ -983,11 +983,22 @@ def test_step_import_restores_solidworks_preferences_on_failure(tmp_path):
         def __init__(self):
             self.paths = {8: "old-part", 9: "old-assembly"}
             self.toggles = {111: False, 112: True, 113: True}
-        def GetUserPreferenceStringValue(self, key): return self.paths[key]
-        def SetUserPreferenceStringValue(self, key, value): self.paths[key] = value; return True
-        def GetUserPreferenceToggle(self, key): return self.toggles[key]
-        def SetUserPreferenceToggle(self, key, value): self.toggles[key] = value; return True
-        def GetImportFileData(self, _path): return None
+        def GetUserPreferenceStringValue(self, key):
+            return self.paths[key]
+
+        def SetUserPreferenceStringValue(self, key, value):
+            self.paths[key] = value
+            return True
+
+        def GetUserPreferenceToggle(self, key):
+            return self.toggles[key]
+
+        def SetUserPreferenceToggle(self, key, value):
+            self.toggles[key] = value
+            return True
+
+        def GetImportFileData(self, _path):
+            return None
 
     app = App()
     api = {"const": {"user_preferences": SimpleNamespace(swDefaultTemplatePart=8, swDefaultTemplateAssembly=9),
@@ -1007,12 +1018,27 @@ def test_step_import_retries_incompatible_source_with_converted_geometry(tmp_pat
     class Variant:
         def __init__(self, _kind, value): self.value = value
     class App:
-        def __init__(self): self.paths = {8: "part", 9: "assembly"}; self.flags = {111: False, 112: True, 113: True}
-        def GetUserPreferenceStringValue(self, key): return self.paths[key]
-        def SetUserPreferenceStringValue(self, key, value): self.paths[key] = value; return True
-        def GetUserPreferenceToggle(self, key): return self.flags[key]
-        def SetUserPreferenceToggle(self, key, value): self.flags[key] = value; return True
-        def GetImportFileData(self, path): calls.append(("data", Path(path))); return SimpleNamespace()
+        def __init__(self):
+            self.paths = {8: "part", 9: "assembly"}
+            self.flags = {111: False, 112: True, 113: True}
+
+        def GetUserPreferenceStringValue(self, key):
+            return self.paths[key]
+
+        def SetUserPreferenceStringValue(self, key, value):
+            self.paths[key] = value
+            return True
+
+        def GetUserPreferenceToggle(self, key):
+            return self.flags[key]
+
+        def SetUserPreferenceToggle(self, key, value):
+            self.flags[key] = value
+            return True
+
+        def GetImportFileData(self, path):
+            calls.append(("data", Path(path)))
+            return SimpleNamespace()
         def LoadFile4(self, path, _mode, _data, errors):
             calls.append(("load", Path(path)))
             if len([call for call in calls if call[0] == "load"]) == 1:
