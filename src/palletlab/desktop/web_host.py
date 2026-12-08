@@ -1038,6 +1038,7 @@ class _StepAssetServer:
         self._assets: dict[str, Path] = {}
         self._lock = Lock()
         self._frontend_root: Path | None = None
+        self._frontend_files: dict[str, bytes] = {}
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -1067,25 +1068,25 @@ class _StepAssetServer:
             def _serve_frontend(self) -> None:
                 with owner._lock:
                     root = owner._frontend_root
+                    files = owner._frontend_files
                 if root is None:
                     self.send_error(503)
                     return
                 relative = "index.html" if self.path in ("/", "/index.html") else self.path.lstrip("/")
                 path = (root / relative).resolve()
-                if root not in path.parents or not path.is_file():
+                content = files.get(relative)
+                if root not in path.parents or content is None:
                     self.send_error(404)
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", _frontend_content_type(path))
-                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Content-Length", str(len(content)))
                 # The WebView2 disk cache outlives the application process.
                 # Without this header a rebuilt frontend bundle would keep
                 # being served from that cache after every restart.
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                with path.open("rb") as stream:
-                    while chunk := stream.read(1024 * 1024):
-                        self.wfile.write(chunk)
+                self.wfile.write(content)
 
             def log_message(self, _format: str, *_args: object) -> None:
                 return
@@ -1101,8 +1102,14 @@ class _StepAssetServer:
         return f"http://127.0.0.1:{self._server.server_port}/step/{token}"
 
     def set_frontend_root(self, root: Path) -> str:
+        root = root.resolve()
+        # Keep a consistent bundle for the lifetime of this window. A Vite
+        # rebuild can otherwise delete lazy-loaded chunks while it is open.
+        files = {path.relative_to(root).as_posix(): path.read_bytes()
+                 for path in root.rglob("*") if path.is_file() and root in path.resolve().parents}
         with self._lock:
-            self._frontend_root = root.resolve()
+            self._frontend_root = root
+            self._frontend_files = files
         return f"http://127.0.0.1:{self._server.server_port}/"
 
 

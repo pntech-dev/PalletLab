@@ -175,6 +175,34 @@ def test_native_cache_is_invalidated_by_changed_component(tmp_path, monkeypatch)
     assert native_cache_configuration(source) is None
 
 
+def test_native_cache_reuse_checks_open_components_and_configuration(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from palletlab.importers import solidworks_model as sm
+
+    source = tmp_path / "assembly.SLDASM"
+    component = tmp_path / "part.SLDPRT"
+    source.write_bytes(b"assembly")
+    component.write_bytes(b"part")
+    stat = component.stat()
+    model = SimpleNamespace(configuration="Default", dependencies=((str(component), stat.st_size, stat.st_mtime_ns),))
+    monkeypatch.setattr(sm, "native_cache_configuration", lambda _path: "Default")
+    monkeypatch.setattr(sm, "load_cached_step_model", lambda _path: model)
+    doc = SimpleNamespace(ConfigurationManager=SimpleNamespace(ActiveConfiguration=SimpleNamespace(Name="Default")))
+    opened_component = SimpleNamespace(GetSaveFlag=lambda: False)
+    app = SimpleNamespace(GetOpenDocumentByName=lambda _path: opened_component)
+    paths = {str(component).casefold()}
+    assert sm._cached_model_for_open_document(source, app, doc, paths, set()) is model
+    opened_component.GetSaveFlag = lambda: True
+    assert sm._cached_model_for_open_document(source, app, doc, paths, set()) is None
+    opened_component.GetSaveFlag = lambda: False
+    doc.ConfigurationManager.ActiveConfiguration.Name = "Other"
+    assert sm._cached_model_for_open_document(source, app, doc, paths, set()) is None
+    doc.ConfigurationManager.ActiveConfiguration.Name = "Default"
+    assert sm._cached_model_for_open_document(source, app, doc, paths, {"virtual"}) is None
+    component.write_bytes(b"modified")
+    assert sm._cached_model_for_open_document(source, app, doc, paths, set()) is None
+
+
 def test_native_cache_without_visibility_fix_is_invalid(tmp_path, monkeypatch):
     import palletlab.importers.step_model as step_model
 

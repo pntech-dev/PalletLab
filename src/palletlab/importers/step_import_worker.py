@@ -52,8 +52,11 @@ def main(path: str) -> int:
             _emit("progress", value=value, label=label)
 
         last_progress = -1
+        native_cache_hit = False
         def diagnostics(stage: str, **details: object) -> None:
-            nonlocal last_progress
+            nonlocal last_progress, native_cache_hit
+            if stage == "solidworks-cache-hit":
+                native_cache_hit = True
             if stage == "face-conversion-progress":
                 processed, total = int(details["processed"]), int(details["total"])
                 _emit("stage", name="faces", progress=round(100 * processed / max(1, total)))
@@ -87,16 +90,21 @@ def main(path: str) -> int:
         checkpoint("tessellation-and-cache", faceCount=len(model.faces), bounds=list(model.mesh.bounds),
                    **geometry_footprint(model.mesh, model.edges))
         _emit("stage", name="cache-ready")
-        cached = load_cached_step_model(path)
-        if cached is None:
-            raise RuntimeError("Не удалось сохранить кэш импортированной модели.")
-        checkpoint("cache-readback", faceCount=len(cached.faces), **geometry_footprint(cached.mesh, cached.edges))
-        del cached
+        if not native_cache_hit:
+            cached = load_cached_step_model(path)
+            if cached is None:
+                raise RuntimeError("Не удалось сохранить кэш импортированной модели.")
+            checkpoint("cache-readback", faceCount=len(cached.faces), **geometry_footprint(cached.mesh, cached.edges))
+            del cached
         if os.environ.get("PALLETLAB_STEP_WEB_ASSET") == "1":
-            from palletlab.application.step_import_service import _write_model_asset
+            from palletlab.application.step_import_service import _cached_web_asset, _write_model_asset
 
-            asset = _write_model_asset(model)
-            checkpoint("web-asset-written", **asset["metrics"])
+            existing_asset = _cached_web_asset(Path(path)) if native_cache_hit else None
+            if existing_asset is not None:
+                checkpoint("web-asset-cache-hit", assetBytes=existing_asset.stat().st_size)
+            else:
+                asset = _write_model_asset(model)
+                checkpoint("web-asset-written", **asset["metrics"])
     except Exception as exc:
         logger.exception("step.worker.failed operation=%s", operation)
         _emit("error", message=_import_error_message(exc, path))

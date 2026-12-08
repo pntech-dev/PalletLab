@@ -1324,6 +1324,8 @@ export function App() {
     >("base");
     const [supportLayerScope, setSupportLayerScope] = useState<"all" | "active">("all");
     const [supportBeamBusy, setSupportBeamBusy] = useState(false);
+    const [supportBeamPreview, setSupportBeamPreview] = useState<ViewportBeam[]>([]);
+    const supportPreviewQueue = useRef<Promise<void>>(Promise.resolve());
     const supportBeamInFlight = useRef(false);
     const [manualReference, setManualReference] = useState<ViewportBeam | null>(
         null,
@@ -1403,6 +1405,29 @@ export function App() {
         }, BEAM_PREVIEW_DELAY_MS);
         return () => { cancelled = true; window.clearTimeout(timer); };
     }, [project, beamTool, selectedBeams, arrayDirection, arrayMode, arrayCount, arrayGap]);
+    useEffect(() => {
+        setSupportBeamPreview([]);
+        const api = window.pywebview?.api;
+        const before = calculation?.snapshot?.pallet?.beams;
+        if (!api || !project || !before || !insertionMode || manualSupports.length !== 2 ||
+            manualReferenceMode !== "under-support" || !stepImport?.operationId ||
+            selectedStepFace === null || supportBeamBusy) return;
+        const layers = supportLayerScope === "all" ? project.pallet.layers.map(layer => layer.id)
+            : selectedLayerId ? [selectedLayerId] : [];
+        if (!layers.length) return;
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            // The operation calculates a new snapshot without modifying the project.
+            supportPreviewQueue.current = supportPreviewQueue.current.catch(() => {}).then(async () => {
+                if (cancelled) return;
+                const response = await api.add_beams_under_support(stepImport.operationId!, project, selectedStepFace, layers);
+                if (!cancelled && response.ok && response.snapshot?.pallet)
+                    setSupportBeamPreview(addedArrayBeams(before, response.snapshot.pallet.beams));
+            }).catch(() => {});
+        }, BEAM_PREVIEW_DELAY_MS);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [project, calculation, insertionMode, manualSupports.length, manualReferenceMode,
+        stepImport?.operationId, selectedStepFace, supportLayerScope, selectedLayerId, supportBeamBusy]);
     const [viewportToolError, setViewportToolError] = useState<string | null>(
         null,
     );
@@ -6027,7 +6052,8 @@ export function App() {
                                             manualHud={manualHud}
                                             dimensionHud={dimensionHud}
                                             sectionHud={arrayHud ?? sectionHud}
-                                            arrayPreview={beamTool === "array" ? arrayPreview : []}
+                                            arrayPreview={beamTool === "array" ? arrayPreview :
+                                                insertionMode && manualReferenceMode === "under-support" ? supportBeamPreview : []}
                                             arraySource={beamTool === "array" ? selectedBeams[0] : undefined}
                                             arrayDirection={arrayDirection}
                                             onArrayDirectionChange={side => { setArrayDirection(side); setSelectedBeams(current => current.slice(0, 1)); }}

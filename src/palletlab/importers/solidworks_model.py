@@ -9,7 +9,10 @@ import time
 import numpy as np
 import pyvista as pv
 
-from palletlab.importers.step_model import ImportedStepModel, StepFace, _save_cached_model, _surface_centroid
+from palletlab.importers.step_model import (
+    ImportedStepModel, StepFace, _dependencies_current, _save_cached_model,
+    _surface_centroid, load_cached_step_model, native_cache_configuration,
+)
 
 
 def _transform(data: object) -> tuple[np.ndarray, np.ndarray]:
@@ -57,6 +60,32 @@ def _check_component_document(doc, component_path: str, open_paths: set[str], un
     if previously_open and doc.GetSaveFlag():
         raise RuntimeError(f"Открытый компонент может содержать несохранённые изменения: {component_path}. "
                            "Сохраните его или закройте перед импортом.")
+
+
+def _cached_model_for_open_document(path: Path, app, doc, open_paths: set[str], unnamed_titles: set[str]):
+    """Reuse a cache only after checking configuration and previously open components."""
+    configuration = native_cache_configuration(path)
+    if not configuration or str(doc.ConfigurationManager.ActiveConfiguration.Name) != configuration:
+        return None
+    # Unsaved virtual components cannot be reliably matched to cached paths.
+    if unnamed_titles:
+        return None
+    model = load_cached_step_model(path)
+    if model is None or model.configuration != configuration:
+        return None
+    for name, _size, _modified in model.dependencies:
+        if str(Path(name)).casefold() not in open_paths:
+            continue
+        component = app.GetOpenDocumentByName(name)
+        if component is None:
+            return None
+        _flag(component, "GetSaveFlag")
+        if component.GetSaveFlag():
+            return None
+    if (str(doc.ConfigurationManager.ActiveConfiguration.Name) != configuration
+            or not _dependencies_current(model.dependencies)):
+        return None
+    return model
 
 
 def _component_visibility(component) -> tuple[bool, bool]:
@@ -197,6 +226,7 @@ def load_solidworks_model(filename: str | Path, progress=None, diagnostics=None)
     kind = path.suffix.lower()
     if kind not in {".sldprt", ".sldasm"} or not path.is_file():
         raise ValueError("Выберите существующую деталь или сборку SolidWorks.")
+    initial_stat = path.stat()
     pythoncom.CoInitialize()
     app = doc = None
     opened_here = False
@@ -235,6 +265,21 @@ def load_solidworks_model(filename: str | Path, progress=None, diagnostics=None)
         _check_open_document(doc, opened_here)
         if diagnostics:
             diagnostics("solidworks-opened", elapsedMs=(time.perf_counter() - start) * 1000)
+
+        try:
+            cached_model = _cached_model_for_open_document(path, app, doc, open_paths, unnamed_titles)
+        except Exception:
+            cached_model = None
+        if cached_model is not None:
+            _check_open_document(doc, opened_here)
+            current_stat = path.stat()
+            if (initial_stat.st_size, initial_stat.st_mtime_ns) != (current_stat.st_size, current_stat.st_mtime_ns):
+                raise RuntimeError("Файл модели изменился во время импорта. Повторите загрузку.")
+            if progress:
+                progress(90, "Модель загружена из кэша SolidWorks.")
+            if diagnostics:
+                diagnostics("solidworks-cache-hit")
+            return cached_model
 
         dependencies: dict[str, tuple[str, int, int]] = {}
         def dependency(file_path: Path, *, allow_missing: bool = False) -> None:
@@ -359,6 +404,10 @@ def load_solidworks_model(filename: str | Path, progress=None, diagnostics=None)
         configuration = str(doc.ConfigurationManager.ActiveConfiguration.Name)
         model = ImportedStepModel(mesh, edges, tuple(faces), max(diagonal * 1e-6, 1e-9), path,
                                   tuple(dependencies.values()), configuration, tuple(visual_only_components.values()))
+        final_stat = path.stat()
+        if ((initial_stat.st_size, initial_stat.st_mtime_ns) != (final_stat.st_size, final_stat.st_mtime_ns)
+                or not _dependencies_current(model.dependencies)):
+            raise RuntimeError("Файлы модели изменились во время импорта. Повторите загрузку.")
         _save_cached_model(model)
         if diagnostics:
             diagnostics("solidworks-geometry-ready", faceCount=len(faces), componentCount=len(parts))

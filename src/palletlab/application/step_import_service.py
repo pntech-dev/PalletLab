@@ -545,11 +545,13 @@ def _web_asset_path(source_path: Path) -> Path:
 def _cached_web_asset(source_path: Path) -> Path | None:
     try:
         if source_path.suffix.lower() in {".sldprt", ".sldasm"}:
-            from palletlab.importers.step_model import native_cache_configuration
+            from palletlab.importers.step_model import _cache_path, native_cache_configuration
             if native_cache_configuration(source_path) is None:
                 return None
         path = _web_asset_path(source_path)
         if not path.is_file():
+            return None
+        if source_path.suffix.lower() in {".sldprt", ".sldasm"} and path.stat().st_mtime_ns < _cache_path(source_path).stat().st_mtime_ns:
             return None
         with path.open("rb") as stream:
             magic = stream.read(8)

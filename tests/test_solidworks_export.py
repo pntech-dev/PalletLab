@@ -32,6 +32,22 @@ def _result():
     return build_pallet(calculate_direction(length), calculate_direction(width))
 
 
+def test_packaging_directory_is_restored_before_saving(tmp_path):
+    from palletlab.exporters.solidworks import _ensure_packaging_directory, SolidWorksExportError
+
+    directory = tmp_path / "УЧ-Поддон"
+    directory.mkdir()
+    directory.rmdir()
+    _ensure_packaging_directory(directory)
+    assert directory.is_dir()
+    existing = directory / "existing.SLDASM"
+    existing.write_bytes(b"keep")
+    _ensure_packaging_directory(directory)
+    assert existing.read_bytes() == b"keep"
+    with pytest.raises(SolidWorksExportError, match="Родительская папка экспорта недоступна"):
+        _ensure_packaging_directory(tmp_path / "missing" / "УЧ-Поддон")
+
+
 def test_cleanup_closes_only_saved_documents_created_by_export(tmp_path):
     from palletlab.exporters.solidworks import _close_saved_generated_documents
 
@@ -461,12 +477,15 @@ def test_native_equipment_is_inserted_by_reference_without_step_import(tmp_path,
     equipment = tmp_path / "equipment.SLDASM"
     pallet.touch()
     equipment.touch()
+    package_directory = tmp_path / "УЧ-Поддон"
+    package_directory.mkdir()
     captured = {}
     class Variant:
         def __init__(self, _kind, value): self.value = value
     class Assembly:
         def AddComponents3(self, names, *_):
             captured["paths"] = names.value
+            package_directory.rmdir()  # The empty folder disappears during assembly preparation.
             return True
         def EditRebuild3(self): pass
         def ShowNamedView2(self, *_): pass
@@ -481,10 +500,12 @@ def test_native_equipment_is_inserted_by_reference_without_step_import(tmp_path,
     monkeypatch.setattr(step_model, "native_cache_configuration", lambda _: "Default")
     monkeypatch.setattr(solidworks, "_import_step_model", lambda *_: pytest.fail("unexpected STEP import"))
     monkeypatch.setattr(solidworks, "_new_document", lambda *_: None)
-    monkeypatch.setattr(solidworks, "_save", lambda *_: None)
+    def save(_api, _assembly, filename):
+        assert filename.parent.is_dir()
+    monkeypatch.setattr(solidworks, "_save", save)
     monkeypatch.setattr(solidworks, "_flag_methods", lambda *_: None)
     matrix = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
-    solidworks._create_export_assembly(api, object(), tmp_path, tmp_path, pallet, equipment, matrix, tmp_path / "out.SLDASM")
+    solidworks._create_export_assembly(api, object(), tmp_path, tmp_path, pallet, equipment, matrix, package_directory / "out.SLDASM")
     assert captured["paths"] == (str(pallet), str(equipment))
     assert not (tmp_path / "Модель_экспорта").exists()
 

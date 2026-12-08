@@ -36,6 +36,27 @@ def test_asset_server_forbids_webview_caching_of_frontend_and_step_files(tmp_pat
         server._server.server_close()
 
 
+def test_asset_server_keeps_original_bundle_during_rebuild(tmp_path) -> None:
+    root = tmp_path / "dist"
+    assets = root / "assets"
+    assets.mkdir(parents=True)
+    (root / "index.html").write_text("old index", encoding="utf-8")
+    chunk = assets / "model-old.js"
+    chunk.write_text("old module", encoding="utf-8")
+    server = _StepAssetServer()
+    base_url = server.set_frontend_root(root)
+    try:
+        chunk.unlink()
+        (root / "index.html").write_text("new index", encoding="utf-8")
+        with urlopen(base_url) as response:
+            assert response.read() == b"old index"
+        with urlopen(base_url + "assets/model-old.js") as response:
+            assert response.read() == b"old module"
+    finally:
+        server._server.shutdown()
+        server._server.server_close()
+
+
 def test_web_application_api_reports_compatible_snapshot_version() -> None:
     status = WebApplicationApi().status()
 

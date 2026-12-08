@@ -45,6 +45,28 @@ def test_step_import_uses_existing_web_asset_without_starting_a_worker(tmp_path,
     assert response["label"] == "Модель загружена из кэша."
 
 
+def test_native_web_asset_is_invalid_when_geometry_cache_is_newer(tmp_path, monkeypatch):
+    import os
+    from palletlab.application import step_import_service as service
+    from palletlab.importers import step_model
+
+    source = tmp_path / "assembly.SLDASM"
+    source.write_bytes(b"assembly")
+    geometry = tmp_path / "geometry.npz"
+    geometry.write_bytes(b"geometry")
+    asset = tmp_path / "asset.bin"
+    header = json.dumps({"version": 1}).encode()
+    asset.write_bytes(b"PLSTEP01" + len(header).to_bytes(4, "little") + header)
+    monkeypatch.setattr(step_model, "native_cache_configuration", lambda _path: "Default")
+    monkeypatch.setattr(step_model, "_cache_path", lambda _path: geometry)
+    monkeypatch.setattr(service, "_web_asset_path", lambda _path: asset)
+    os.utime(geometry, ns=(2_000_000_000, 2_000_000_000))
+    os.utime(asset, ns=(1_000_000_000, 1_000_000_000))
+    assert _cached_web_asset(source) is None
+    os.utime(asset, ns=(3_000_000_000, 3_000_000_000))
+    assert _cached_web_asset(source) == asset
+
+
 def test_first_step_import_prepares_web_asset_in_worker(tmp_path, monkeypatch):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.IFSelect import IFSelect_RetDone

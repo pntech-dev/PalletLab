@@ -1005,9 +1005,21 @@ def _create_export_assembly(
         assembly.ViewZoomtofit2()
     except Exception:
         LOGGER.debug("SolidWorks does not support optional package-assembly view fitting.", exc_info=True)
+    _ensure_packaging_directory(filename.parent)
     _save(api, assembly, filename)
     LOGGER.info("cad.package.saved duration_ms=%d", round((time.perf_counter() - started) * 1000))
     return Path(imported_part)
+
+
+def _ensure_packaging_directory(directory: Path) -> None:
+    """Restore the export's empty packaging folder if it disappeared during preparation."""
+    if not directory.parent.is_dir():
+        raise SolidWorksExportError(f"Родительская папка экспорта недоступна: {directory.parent}.")
+    try:
+        directory.mkdir(exist_ok=True)
+    except OSError as exc:
+        raise SolidWorksExportError(f"Не удалось подготовить папку упаковки {directory}: {exc}") from exc
+    LOGGER.info("cad.package.directory_ready path=%s", directory)
 
 
 def _import_step_model(
