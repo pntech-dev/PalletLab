@@ -466,6 +466,64 @@ def test_kompas_export_includes_the_saved_step_model_in_the_export_assembly(tmp_
     }
 
 
+@pytest.mark.parametrize("extension", [".a3d", ".m3d"])
+def test_kompas_export_accepts_cached_native_equipment(tmp_path, monkeypatch, extension) -> None:
+    service = ApplicationService()
+    project = service.default_project()
+    source = tmp_path / f"equipment{extension}"
+    matrix = [[1., 0., 0., 10.], [0., 1., 0., 20.], [0., 0., 1., 210.], [0., 0., 0., 1.]]
+    project["step_model"] = {"source": str(source), "transform": list(range(16)), "starts": [0, 0],
+                             "placement_matrix": matrix}
+    captured = {}
+    monkeypatch.setattr("palletlab.importers.step_model.native_cache_configuration", lambda _path: "valid")
+    monkeypatch.setattr("palletlab.application.service.export_kompas_pallet",
+                        lambda *args, **kwargs: captured.update(kwargs) or tmp_path)
+    response = service.export_kompas(project, str(tmp_path), include_export_model=True)
+    assert response["ok"], response
+    assert captured["step_model_path"] == source
+    assert captured["placement_matrix"] == tuple(tuple(row) for row in matrix)
+
+    monkeypatch.setattr("palletlab.importers.step_model.native_cache_configuration", lambda _path: None)
+    response = service.export_kompas(project, str(tmp_path), include_export_model=True)
+    assert not response["ok"]
+    assert "изменились" in response["error"]
+
+
+@pytest.mark.parametrize(('extension', 'target', 'converter'), [
+    ('.sldasm', 'kompas', '_solidworks_to_step'),
+    ('.m3d', 'solidworks', '_kompas_to_step'),
+])
+def test_cross_cad_export_receives_temporary_step(tmp_path, monkeypatch, extension, target, converter) -> None:
+    import palletlab.application.cad_conversion as conversion
+
+    service = ApplicationService()
+    project = service.default_project()
+    source = tmp_path / f"equipment{extension}"
+    source.touch()
+    matrix = [[1., 0., 0., 10.], [0., 1., 0., 20.], [0., 0., 1., 210.], [0., 0., 0., 1.]]
+    project['step_model'] = {'source': str(source), 'transform': list(range(16)), 'starts': [0, 0],
+                             'placement_matrix': matrix}
+    monkeypatch.setattr('palletlab.importers.step_model.native_cache_configuration', lambda _: 'current')
+    monkeypatch.setattr(conversion, converter, lambda _source, dest, _config: dest.write_bytes(b'STEP'))
+    seen = []
+    def export(*_args, **kwargs):
+        step = kwargs['step_model_path']
+        assert step.read_bytes() == b'STEP'
+        assert kwargs['placement_matrix'] == tuple(tuple(row) for row in matrix)
+        seen.append(step)
+        return tmp_path / 'output'
+    if target == 'kompas':
+        monkeypatch.setattr('palletlab.importers.step_model.missing_native_dependencies', lambda _: ())
+        monkeypatch.setattr('palletlab.application.service.export_kompas_pallet', export)
+        response = service.export_kompas(project, str(tmp_path), include_export_model=True)
+    else:
+        monkeypatch.setattr('palletlab.application.service._solidworks_options', lambda *_: (('p', 'a'), 'm', 'n', None))
+        monkeypatch.setattr('palletlab.application.service.export_solidworks_pallet', export)
+        response = service.export_solidworks(project, str(tmp_path), {}, include_export_model=True)
+    assert response['ok'], response
+    assert len(seen) == 1 and not seen[0].exists()
+
+
 def test_step_export_tracks_current_pallet_height_and_keeps_saved_placement(tmp_path, monkeypatch) -> None:
     service = ApplicationService()
     project = service.default_project()

@@ -498,23 +498,23 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
-        if step_model_path is not None and step_model_path.suffix.lower() in {".sldprt", ".sldasm"}:
-            return {"ok": False, "error": "Для экспорта модели SolidWorks в КОМПАС-3D используйте файл STEP."}
+        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source
         try:
             if include_export_model:
-                output = export_kompas_pallet(
-                    result,
-                    directory,
-                    state.material_id,
-                    include_assembly,
-                    step_model_path=step_model_path,
-                    placement_matrix=placement_matrix,
-                    **({"project_folder": project_folder} if project_folder is not None else {}),
-                )
+                with cross_cad_source(step_model_path, 'kompas') as export_source:
+                    output = export_kompas_pallet(
+                        result,
+                        directory,
+                        state.material_id,
+                        include_assembly,
+                        step_model_path=export_source,
+                        placement_matrix=placement_matrix,
+                        **({"project_folder": project_folder} if project_folder is not None else {}),
+                    )
             else:
                 output = export_kompas_pallet(result, directory, state.material_id, include_assembly,
                                               **({"project_folder": project_folder} if project_folder is not None else {}))
-        except KompasExportError as exc:
+        except (KompasExportError, CadConversionError, OSError) as exc:
             LOGGER.exception("cad.export_kompas.failed")
             return {"ok": False, "error": str(exc)}
         response: dict[str, Any] = {"ok": True, "output": str(output)}
@@ -561,6 +561,7 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
+        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source
         class ExportWarnings(list[str]):
             def append(self, message: str) -> None:
                 super().append(message)
@@ -582,19 +583,20 @@ class ApplicationService:
                 )
         try:
             if include_export_model:
-                output = export_solidworks_pallet(
-                    result,
-                    directory,
-                    templates,
-                    state.material_id,
-                    material_library,
-                    material_name,
-                    include_assembly=include_assembly,
-                    warnings=warnings,
-                    step_model_path=step_model_path,
-                    placement_matrix=placement_matrix,
-                    **({"project_folder": project_folder} if project_folder is not None else {}),
-                )
+                with cross_cad_source(step_model_path, 'solidworks') as export_source:
+                    output = export_solidworks_pallet(
+                        result,
+                        directory,
+                        templates,
+                        state.material_id,
+                        material_library,
+                        material_name,
+                        include_assembly=include_assembly,
+                        warnings=warnings,
+                        step_model_path=export_source,
+                        placement_matrix=placement_matrix,
+                        **({"project_folder": project_folder} if project_folder is not None else {}),
+                    )
             else:
                 output = export_solidworks_pallet(
                     result,
@@ -607,7 +609,7 @@ class ApplicationService:
                     warnings=warnings,
                     **({"project_folder": project_folder} if project_folder is not None else {}),
                 )
-        except SolidWorksExportError as exc:
+        except (SolidWorksExportError, CadConversionError, OSError) as exc:
             LOGGER.exception("cad.export_solidworks.failed")
             message = str(exc)
             if any("код PDM" in warning for warning in warnings) and not message.startswith("Не удалось сохранить файлы в папку PDM:"):
@@ -925,10 +927,10 @@ def _step_export_data(
     matrix = step_model.get("placement_matrix")
     if not isinstance(source, str) or not source.strip():
         return None, None, "Для модели экспорта не найдена исходная модель оборудования."
-    if Path(source).suffix.lower() in {".sldprt", ".sldasm"}:
+    if Path(source).suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"}:
         from palletlab.importers.step_model import native_cache_configuration
         if native_cache_configuration(source) is None:
-            return None, None, "Модель SolidWorks или её компоненты изменились. Загрузите модель заново."
+            return None, None, "Исходная CAD-модель или её компоненты изменились. Загрузите модель заново."
     if matrix is None:
         transform = step_model.get("transform")
         if not isinstance(transform, list) or len(transform) != 16:

@@ -2193,6 +2193,18 @@ export function App() {
         setExportSetupOpen(true);
     }
 
+    function changeExportCadSystem(cad: DrawingCad) {
+        const previousName = exportCadSystem === "solidworks" ? "SolidWorks" : "КОМПАС";
+        const nextName = cad === "solidworks" ? "SolidWorks" : "КОМПАС";
+        const prefix = `Поддон_${previousName}`;
+        setExportFolderName((name) =>
+            name === prefix || name.startsWith(`${prefix}_`)
+                ? `Поддон_${nextName}${name.slice(prefix.length)}`
+                : name,
+        );
+        setExportCadSystem(cad);
+    }
+
     function changePartModels(enabled: boolean) {
         setIncludePartModels(enabled);
         if (!enabled) {
@@ -2279,7 +2291,7 @@ export function App() {
                 if (!pdm.ok) {
                     toast("warning", "Не удалось проверить папку PDM", pdm.error);
                 } else if (!pdm.isPdm) {
-                    toast("warning", "Папка находится SolidWorks PDM", "Файлы будут сохранены с обычными именами.");
+                    toast("warning", "Папка находится вне SolidWorks PDM", "Файлы будут сохранены с обычными именами.");
                 }
             } catch {
                 toast("warning", "Не удалось проверить папку SolidWorks PDM", "Файлы могут быть сохранены с обычными именами.");
@@ -2574,7 +2586,7 @@ export function App() {
                     if (cancelled) return;
                     setStepModel(prepared);
                     if (!stepPalletBuilt) toast("success", "Модель загружена", "Выберите нижнюю грань опоры.");
-                    for (const warning of stepImport.warnings ?? []) toast("warning", "Связи модели SolidWorks", warning);
+                    for (const warning of stepImport.warnings ?? []) toast("warning", "Импорт модели", warning);
                     setImportGuidePhase(current => current === "armed" ? "intro" : current);
                     setStepModelGeneration((value) => value + 1);
                     setFitRequest((value) => value + 1);
@@ -6405,7 +6417,7 @@ export function App() {
                                                   label: "КОМПАС-3D",
                                               },
                                           ]}
-                                          onChange={setExportCadSystem}
+                                          onChange={changeExportCadSystem}
                                       />
                                   </div>
                                   <fieldset className="export-options">
@@ -6544,6 +6556,22 @@ export function App() {
                                               больше оригинала и потребовать
                                               много памяти при импорте. Исходный
                                               STEP останется в папке экспорта.
+                                          </p>
+                                      ) : null}
+                                      {hasBuiltStepModel && includeExportModel && exportCadSystem === "kompas" &&
+                                      /\.(a3d|m3d)$/i.test(project?.step_model?.source ?? "") ? (
+                                          <p className="modal-hint">
+                                              Модель упаковки будет ссылаться на исходный файл КОМПАС и его компоненты.
+                                              При переносе сборки сохраните доступ к этим файлам.
+                                          </p>
+                                      ) : null}
+                                      {hasBuiltStepModel && includeExportModel && (
+                                          (exportCadSystem === "kompas" && /\.(sldasm|sldprt)$/i.test(project?.step_model?.source ?? "")) ||
+                                          (exportCadSystem === "solidworks" && /\.(a3d|m3d)$/i.test(project?.step_model?.source ?? ""))
+                                      ) ? (
+                                          <p className="modal-hint">
+                                              Для переноса модели потребуется установленная исходная CAD-система:
+                                              она создаст STEP, который будет импортирован в выбранную программу.
                                           </p>
                                       ) : null}
                                   </fieldset>

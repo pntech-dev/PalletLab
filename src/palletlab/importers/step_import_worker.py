@@ -55,7 +55,7 @@ def main(path: str) -> int:
         native_cache_hit = False
         def diagnostics(stage: str, **details: object) -> None:
             nonlocal last_progress, native_cache_hit
-            if stage == "solidworks-cache-hit":
+            if stage in {"solidworks-cache-hit", "kompas-cache-hit"}:
                 native_cache_hit = True
             if stage == "face-conversion-progress":
                 processed, total = int(details["processed"]), int(details["total"])
@@ -83,6 +83,16 @@ def main(path: str) -> int:
                 _emit("warning", message=(
                     f"Некоторые компоненты ({len(model.visual_only_components)}) показаны по упрощённой сетке SolidWorks. "
                     "Их грани недоступны для выбора опоры. "
+                    f"Например: {model.visual_only_components[0]}"
+                ))
+        elif Path(path).suffix.lower() in {".a3d", ".m3d"}:
+            from palletlab.importers.kompas_model import load_kompas_model
+            model = load_kompas_model(path, progress, diagnostics=diagnostics)
+            if model.visual_only_components:
+                _emit("warning", message=(
+                    f"КОМПАС-3D не предоставил полную сетку или нормали для некоторых граней "
+                    f"({len(model.visual_only_components)} компонентов). Часть геометрии может отсутствовать "
+                    "или быть недоступна для выбора опоры. "
                     f"Например: {model.visual_only_components[0]}"
                 ))
         else:

@@ -387,6 +387,35 @@ def test_export_assembly_inserts_pallet_assembly_and_transformed_step_model(tmp_
     assert filename.is_file()
 
 
+@pytest.mark.parametrize("extension", [".m3d", ".a3d"])
+def test_native_equipment_is_inserted_by_reference_without_copy_or_conversion(tmp_path, monkeypatch, extension):
+    import palletlab.exporters.kompas as kompas_module
+
+    source = tmp_path / f"equipment{extension}"
+    source.write_bytes(b"native model")
+    pallet = tmp_path / "pallet.a3d"
+    pallet.touch()
+    output = tmp_path / "export" / "package.a3d"
+    output.parent.mkdir()
+    inserted = []
+    monkeypatch.setattr(kompas_module, "_insert_component_at", lambda *args: inserted.append(args[2:]))
+    monkeypatch.setattr(kompas_module, "_import_step_model", lambda *_args: pytest.fail("unexpected STEP conversion"))
+    root = SimpleNamespace(name="", Update=lambda: True,
+                           GetGabarit=lambda *_args: (True, 0., 0., 0., 1000., 800., 600.))
+    assembly = SimpleNamespace(Create=lambda *_args: True, RebuildDocument=lambda: None,
+                               GetPart=lambda _kind: root, SaveAs=lambda _path: True,
+                               ZoomPrevNextOrAll=lambda _arg: None)
+    kompas = SimpleNamespace(Document3D=assembly)
+    matrix = ((0., -1., 0., 100.), (1., 0., 0., 200.), (0., 0., 1., 300.), (0., 0., 0., 1.))
+
+    kompas_module._create_export_assembly(kompas, SimpleNamespace(pTop_Part=-1), pallet, source, matrix, output)
+
+    assert inserted[0][0] == pallet
+    assert inserted[1] == (source.resolve(), (100., 200., 300.), (0., 1., 0., -1., 0., 0.))
+    assert source.read_bytes() == b"native model"
+    assert not (output.parent / "Модель_экспорта").exists()
+
+
 def test_parts_only_drawing_scope_excludes_assembly(tmp_path, monkeypatch):
     from palletlab.exporters import kompas
     from palletlab.exporters.drawings import DrawingScope

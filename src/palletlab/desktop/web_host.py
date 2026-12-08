@@ -529,8 +529,8 @@ class WebApplicationApi:
             webview.FileDialog.SAVE if saving else webview.FileDialog.OPEN,
             save_filename="project.palletlab.json" if saving else "",
             file_types=(
-                ("3D models (*.step;*.stp;*.sldprt;*.sldasm)",
-                 "STEP model (*.step;*.stp)", "SolidWorks model (*.sldprt;*.sldasm)")
+                ("3D models (*.step;*.stp;*.sldprt;*.sldasm;*.a3d;*.m3d)",
+                 "STEP model (*.step;*.stp)", "SolidWorks model (*.sldprt;*.sldasm)", "KOMPAS-3D model (*.a3d;*.m3d)")
                 if mode == "step"
                 else ("SolidWorks part template (*.prtdot)",)
                 if mode == "solidworks_part"
@@ -574,8 +574,9 @@ class WebApplicationApi:
         dialog = WinForms.OpenFileDialog()
         try:
             dialog.Title = "Импорт модели"
-            dialog.Filter = ("3D models (*.step;*.stp;*.sldprt;*.sldasm)|*.step;*.stp;*.sldprt;*.sldasm|"
-                             "STEP model (*.step;*.stp)|*.step;*.stp|SolidWorks model (*.sldprt;*.sldasm)|*.sldprt;*.sldasm")
+            dialog.Filter = ("3D models (*.step;*.stp;*.sldprt;*.sldasm;*.a3d;*.m3d)|*.step;*.stp;*.sldprt;*.sldasm;*.a3d;*.m3d|"
+                             "STEP model (*.step;*.stp)|*.step;*.stp|SolidWorks model (*.sldprt;*.sldasm)|*.sldprt;*.sldasm|"
+                             "KOMPAS-3D model (*.a3d;*.m3d)|*.a3d;*.m3d")
             dialog.Multiselect = False
             dialog.RestoreDirectory = True
             return str(dialog.FileName) if dialog.ShowDialog(parent) == WinForms.DialogResult.OK else None

@@ -27,7 +27,7 @@ def test_step_import_rejects_non_step_files_without_starting_a_worker(tmp_path):
 
     assert response == {
         "ok": False,
-        "error": "Выберите модель STEP или SolidWorks.",
+        "error": "Выберите модель STEP, SolidWorks или КОМПАС-3D.",
     }
 
 

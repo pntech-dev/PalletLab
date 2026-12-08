@@ -47,8 +47,8 @@ class StepImportService:
     def start(self, filename: str | Path) -> dict[str, Any]:
         """Start a worker and return an operation identifier without blocking."""
         path = Path(filename).expanduser().resolve()
-        if path.suffix.lower() not in {".step", ".stp", ".sldprt", ".sldasm"}:
-            return {"ok": False, "error": "Выберите модель STEP или SolidWorks."}
+        if path.suffix.lower() not in {".step", ".stp", ".sldprt", ".sldasm", ".a3d", ".m3d"}:
+            return {"ok": False, "error": "Выберите модель STEP, SolidWorks или КОМПАС-3D."}
         if not path.is_file():
             return {"ok": False, "error": f"Файл не найден: {path}"}
 
@@ -60,7 +60,7 @@ class StepImportService:
         operation_id = uuid4().hex
         # Native SolidWorks configurations can change in an open session without
         # changing the file timestamp, so refresh them at each import.
-        cached_asset = None if path.suffix.lower() in {".sldprt", ".sldasm"} else _cached_web_asset(path)
+        cached_asset = None if path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"} else _cached_web_asset(path)
         with self._lock:
             self._operations[operation_id] = {
                 "ok": True,
@@ -544,14 +544,14 @@ def _web_asset_path(source_path: Path) -> Path:
 
 def _cached_web_asset(source_path: Path) -> Path | None:
     try:
-        if source_path.suffix.lower() in {".sldprt", ".sldasm"}:
+        if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"}:
             from palletlab.importers.step_model import _cache_path, native_cache_configuration
             if native_cache_configuration(source_path) is None:
                 return None
         path = _web_asset_path(source_path)
         if not path.is_file():
             return None
-        if source_path.suffix.lower() in {".sldprt", ".sldasm"} and path.stat().st_mtime_ns < _cache_path(source_path).stat().st_mtime_ns:
+        if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"} and path.stat().st_mtime_ns < _cache_path(source_path).stat().st_mtime_ns:
             return None
         with path.open("rb") as stream:
             magic = stream.read(8)

@@ -156,7 +156,7 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
                 return None
             dependencies = tuple(tuple(item) for item in json.loads(str(cached["dependencies"]))) if "dependencies" in cached else ()
             configuration = str(cached["configuration"]) if "configuration" in cached and str(cached["configuration"]) else None
-            if source_path.suffix.lower() in {".sldprt", ".sldasm"}:
+            if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"}:
                 if "native_geometry_version" not in cached or int(cached["native_geometry_version"]) != NATIVE_GEOMETRY_VERSION:
                     return None
                 if not dependencies:

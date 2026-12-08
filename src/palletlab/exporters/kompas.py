@@ -841,20 +841,25 @@ def _create_export_assembly(
     if len(placement_matrix) != 4 or any(len(row) != 4 for row in placement_matrix):
         raise KompasExportError("Матрица размещения STEP-модели должна иметь размер 4×4.")
     if not step_model_path.is_file():
-        raise KompasExportError(f"Исходная STEP-модель не найдена: {step_model_path}")
+        raise KompasExportError(f"Исходная модель оборудования не найдена: {step_model_path}")
     if not pallet_assembly.is_file():
         raise KompasExportError(f"Модель поддона не найдена: {pallet_assembly}")
 
-    model_directory = filename.parent / "Модель_экспорта"
-    model_directory.mkdir(exist_ok=True)
-    copied_model = model_directory / step_model_path.name
-    try:
-        shutil.copy2(step_model_path, copied_model)
-    except OSError as exc:
-        raise KompasExportError(f"Не удалось скопировать STEP-модель в папку экспорта: {exc}") from exc
+    if step_model_path.suffix.lower() in {".a3d", ".m3d"}:
+        # A native assembly may refer to components in multiple folders.
+        # Preserve its original references by inserting the source itself.
+        native_model = step_model_path.resolve()
+    else:
+        model_directory = filename.parent / "Модель_экспорта"
+        model_directory.mkdir(exist_ok=True)
+        copied_model = model_directory / step_model_path.name
+        try:
+            shutil.copy2(step_model_path, copied_model)
+        except OSError as exc:
+            raise KompasExportError(f"Не удалось скопировать STEP-модель в папку экспорта: {exc}") from exc
 
-    native_model = model_directory / f"{step_model_path.stem}.m3d"
-    native_model = _import_step_model(kompas, constants3d, copied_model, native_model)
+        native_model = model_directory / f"{step_model_path.stem}.m3d"
+        native_model = _import_step_model(kompas, constants3d, copied_model, native_model)
 
     assembly = kompas.Document3D
     if not assembly.Create(False, False):
