@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from palletlab.exporters.drawings import DEFAULT_ASSEMBLY_REQUIREMENTS, DEFAULT_PART_REQUIREMENTS
+
 import json
 import logging
 import os
@@ -459,13 +461,14 @@ class WebApplicationApi:
         if cad == "kompas":
             template = None
         response = service.create_drawings(project, cad, scope, directory, template, include_export_model,
+                                           self._settings.application_settings(),
                                            **({"structured": structured} if structured else {}))
         if not response.get("needsTemplate"):
             return response
 
         return {
             "ok": False,
-            "error": "Не найден шаблон чертежа SolidWorks. Укажите его в Параметры → CAD и чертежи.",
+            "error": "Не найден шаблон чертежа SolidWorks. Укажите его в Параметры → Параметры CAD.",
         }
 
     def solidworks_export_settings(self) -> dict[str, Any]:
@@ -602,6 +605,8 @@ class _WebSettings:
         self._recovery_closed = False
 
     _DEFAULTS: dict[str, object] = {
+        "drawingSpecification": True, "drawingRequirements": True,
+        "partRequirements": DEFAULT_PART_REQUIREMENTS, "assemblyRequirements": DEFAULT_ASSEMBLY_REQUIREMENTS,
         "rounding": "50", "autosaveEnabled": True, "autosaveMinutes": 1,
         "showDimensions": True, "showGrid": True, "camera": "isometric",
         "modelTransparency": 80, "checkUpdates": True, "showStartupWindow": True, "cacheLimitMb": 5000, "logLimitMb": 300,
@@ -633,6 +638,8 @@ class _WebSettings:
                 and value.get("camera") in ("isometric", "top", "front", "side")
                 and isinstance(value.get("exportDirectory", ""), str)
                 and all(type(value.get(key)) is bool for key in ("autosaveEnabled", "showDimensions", "showGrid", "checkUpdates"))
+                and all(type(value.get(key, True)) is bool for key in ("drawingSpecification", "drawingRequirements"))
+                and all(isinstance(value.get(key, ""), str) for key in ("partRequirements", "assemblyRequirements"))
                 and type(value.get("showStartupWindow", True)) is bool
                 and type(value.get("autosaveMinutes")) is int and 1 <= value["autosaveMinutes"] <= 1440
                 and type(transparency) is int and 0 <= transparency <= 100

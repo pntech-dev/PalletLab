@@ -362,7 +362,8 @@ def test_web_api_creates_drawings_from_a_native_folder_choice(monkeypatch, tmp_p
 
     response = api.create_drawings(project, "kompas", "assembly", "legacy-template.cdt")
 
-    assert response == {"ok": True, "args": (project, "kompas", "assembly", str(tmp_path), None, False)}
+    assert response["args"][:6] == (project, "kompas", "assembly", str(tmp_path), None, False)
+    assert response["args"][6]["drawingSpecification"] is True
 
 
 def test_web_api_creates_drawings_in_the_just_exported_folder(monkeypatch, tmp_path) -> None:
@@ -379,7 +380,7 @@ def test_web_api_creates_drawings_in_the_just_exported_folder(monkeypatch, tmp_p
     response = api.create_drawings(project, "kompas", "parts", None, str(tmp_path))
 
     assert response == {"ok": True}
-    assert received == [(project, "kompas", "parts", str(tmp_path), None, False)]
+    assert received[0][:6] == (project, "kompas", "parts", str(tmp_path), None, False)
     assert choose_directory_calls == []
 
 
@@ -396,7 +397,7 @@ def test_web_api_forwards_export_model_selection_to_drawing_service(monkeypatch,
     )
 
     assert response == {"ok": True}
-    assert received == [({"project": "payload"}, "kompas", "assembly", str(tmp_path), None, True)]
+    assert received[0][:6] == ({"project": "payload"}, "kompas", "assembly", str(tmp_path), None, True)
 
 
 def test_web_api_uses_saved_solidworks_drawing_template(monkeypatch, tmp_path) -> None:
@@ -419,7 +420,7 @@ def test_web_api_uses_saved_solidworks_drawing_template(monkeypatch, tmp_path) -
     response = api.create_drawings({"project": "payload"}, "solidworks", "assembly", None)
 
     assert response == {"ok": True}
-    assert received == [({"project": "payload"}, "solidworks", "assembly", str(tmp_path), "drawing.drwdot", False)]
+    assert received[0][:6] == ({"project": "payload"}, "solidworks", "assembly", str(tmp_path), "drawing.drwdot", False)
 
 
 def test_save_as_uses_distinct_dialog_mode(monkeypatch) -> None:
@@ -764,3 +765,18 @@ def test_web_host_clears_recovery_only_after_normal_exit(monkeypatch, tmp_path) 
     with pytest.raises(RuntimeError, match="webview failed"):
         web_host.run_web_application()
     assert events == []
+
+
+def test_drawing_preferences_persist_and_defaults(tmp_path) -> None:
+    store = _WebSettings(tmp_path / "settings.json")
+    settings = store.application_settings()
+    assert settings["drawingSpecification"] is True
+    assert settings["drawingRequirements"] is True
+    settings.update(drawingSpecification=False, drawingRequirements=False,
+                    partRequirements="Part\nSecond line", assemblyRequirements="Assembly")
+    assert store.save_application_settings(settings)
+    saved = store.application_settings()
+    assert saved["drawingSpecification"] is False
+    assert saved["drawingRequirements"] is False
+    assert saved["partRequirements"] == "Part\nSecond line"
+    assert saved["assemblyRequirements"] == "Assembly"

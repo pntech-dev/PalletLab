@@ -881,3 +881,43 @@ def test_packaging_plan_sheet_fits_selected_format(
     assert view.x - 420 + width / 20 <= sheet_width - 10
     assert view.y <= sheet_height - 15
     assert view.y - length / 20 >= 60
+
+
+def test_kompas_drawing_respects_annotation_settings(monkeypatch, tmp_path):
+    from palletlab.exporters import kompas
+
+    class Parameters:
+        def Init(self): pass
+        def GetViewParam(self): return self
+    class Document:
+        def __init__(self): self.text = []
+        def ksCreateDocument(self, _params): return True
+        def ksCreateSheetStandartViews(self, *_args): return True
+        def ksRebuildDocument(self): return True
+        def ksOpenView(self, _number): return True
+        def ksSaveDocument(self, _filename): return True
+        def ksText(self, *args):
+            self.text.append(args[-1])
+            return True
+    class Kompas:
+        def __init__(self): self.Document2D = Document()
+        def GetParamStruct(self, _kind): return Parameters()
+    monkeypatch.setattr(kompas, "_configure_standard_sheet", lambda *_args: None)
+    monkeypatch.setattr(kompas, "_drawing_scale", lambda _model: 0.25)
+    specs = []
+    monkeypatch.setattr(kompas, "_add_assembly_specification", lambda *_args: specs.append(True))
+    constants = SimpleNamespace(ko_DocumentParam=1, ko_AssociationViewParam=2)
+    options = {"drawingSpecification": False, "drawingRequirements": True,
+               "partRequirements": "part", "assemblyRequirements": "first\nsecond"}
+    instance = Kompas()
+    _create_drawing(instance, constants, tmp_path / "pallet.a3d", tmp_path / "out.cdw", None,
+                    include_assembly_requirements=True, drawing_settings=options)
+    assert instance.Document2D.text == ["second", "first"]
+    assert specs == []
+    instance = Kompas()
+    options["drawingRequirements"] = False
+    options["drawingSpecification"] = True
+    _create_drawing(instance, constants, tmp_path / "pallet.a3d", tmp_path / "out.cdw", None,
+                    include_assembly_requirements=True, drawing_settings=options)
+    assert instance.Document2D.text == []
+    assert specs == [True]

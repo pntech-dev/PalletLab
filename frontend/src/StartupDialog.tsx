@@ -59,8 +59,14 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
     const [pendingAction, setPendingAction] = useState<{ run: () => Promise<boolean>; failure: string } | null>(null);
     const pendingRef = useRef(pendingAction);
     pendingRef.current = pendingAction;
-    const closeRef = useRef(onContinue);
-    closeRef.current = onContinue;
+    const closeRef = useRef<() => void>(() => {});
+    closeRef.current = () => {
+        if (hasRecovery) onContinue();
+        else requestAction(async () => {
+            if (!await onNew()) throw new Error("Не удалось создать проект.");
+            return true;
+        }, "Не удалось создать проект.");
+    };
 
     useEffect(() => { setPreferenceChecked(showStartupWindow); }, [showStartupWindow]);
 
@@ -212,7 +218,7 @@ export function StartupDialog({ hasRecovery, hasUnsavedChanges, onSave, onNew, s
                 <label className="startup-preference"><Checkbox checked={preferenceChecked} disabled={busy} onChange={event => void changePreference(event.target.checked)} /><span>Показывать это окно при запуске</span></label>
             </div>
             <div className="startup-recent">
-                <header className="startup-recent-header"><div><h2>Недавние проекты</h2><p>Вернитесь к работе над вашими проектами</p></div><Button variant="ghost" aria-label="Закрыть" disabled={busy} onClick={onContinue}><X size={16} aria-hidden="true" /></Button></header>
+                <header className="startup-recent-header"><div><h2>Недавние проекты</h2><p>Вернитесь к работе над вашими проектами</p></div><Button variant="ghost" aria-label="Закрыть" disabled={busy} onClick={() => closeRef.current()}><X size={16} aria-hidden="true" /></Button></header>
                 <div className="startup-recent-area" aria-busy={projects === null && !loadError}>
                     <div className="startup-scroll-viewport" style={{ "--startup-fade-top": `${scrollEdges.top * 24}px`, "--startup-fade-bottom": `${scrollEdges.bottom * 24}px` } as React.CSSProperties}>
                     <div className="startup-projects-scroll" ref={projectsRef}>

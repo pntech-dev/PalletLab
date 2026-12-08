@@ -272,11 +272,9 @@ class StepImportService:
             matrix = np.asarray(placement["placement_matrix"], dtype=float)
             local = matrix[:3, :3] @ face.point + matrix[:3, 3]
             normal = matrix[:3, :3] @ face.normal
-            bearing_height = float(placement.get("bearing_height", 210))
             normal_length = float(np.linalg.norm(normal))
-            if (normal_length < 1e-12 or abs(float(normal[2])) < 0.99 * normal_length
-                    or abs(float(local[2]) - bearing_height) > max(model.plane_tolerance, 1e-5)):
-                raise ValueError("Выберите нижнюю грань опоры, лежащую на поддоне.")
+            if normal_length < 1e-12 or abs(float(normal[2])) < 0.99 * normal_length:
+                raise ValueError("Выберите плоскую грань опоры, параллельную поддону.")
             starts = placement["starts"]
             margins = state.pallet_margins
             if margins is None:

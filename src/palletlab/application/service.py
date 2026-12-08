@@ -636,6 +636,7 @@ class ApplicationService:
         model_directory: object,
         template: object,
         include_export_model: object = False,
+        drawing_settings: dict[str, object] | None = None,
         structured: object = False,
     ) -> dict[str, Any]:
         """Create native drawings from an existing web-exported CAD directory."""
@@ -713,10 +714,12 @@ class ApplicationService:
                     model_path,
                     specification_rows,
                     **({"alongside_models": True} if structured else {}),
+                    **({"drawing_settings": drawing_settings} if drawing_settings is not None else {}),
                 )
             else:
                 output = create(Path(model_directory), scopes[scope], template or None, result,
-                                **({"alongside_models": True} if structured else {}))
+                                **({"alongside_models": True} if structured else {}),
+                                **({"drawing_settings": drawing_settings} if drawing_settings is not None else {}))
         except DrawingTemplateError as exc:
             return {"ok": False, "error": str(exc), "needsTemplate": True}
         except DrawingExportError as exc:

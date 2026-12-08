@@ -753,10 +753,12 @@ def test_structured_packaging_drawing_uses_sibling_pdm_model(tmp_path, monkeypat
         captured.update(model=args[4], rows=args[5], kwargs=kwargs)
         return package
     monkeypatch.setattr("palletlab.application.service.create_solidworks_drawings", create)
-    response = service.create_drawings(project, "solidworks", "assembly", str(pallet), None, True, True)
+    settings = {"drawingSpecification": False}
+    response = service.create_drawings(project, "solidworks", "assembly", str(pallet), None, True, settings, structured=True)
     assert response["ok"]
     assert captured["model"] == package / "100.SLDASM"
-    assert captured["kwargs"] == {"alongside_models": True}
+    assert captured["kwargs"]["drawing_settings"] == settings
+    assert captured["kwargs"]["alongside_models"] is True
     assert [(row.name, row.designation) for row in captured["rows"]] == [("Поддон", "101"), ("equipment", "200")]
 
 

@@ -92,6 +92,7 @@ def create_drawings(
     model_path: str | Path | None = None,
     specification_rows: tuple[SpecificationRow, ...] | None = None,
     alongside_models: bool = False,
+    drawing_settings: dict[str, object] | None = None,
 ) -> Path:
     """Create KOMPAS associative standard views from native models."""
     directory = Path(model_directory)
@@ -133,6 +134,7 @@ def create_drawings(
                 drawings / f"{model.stem}.cdw",
                 template,
                 include_assembly_requirements=model.suffix.casefold() == ".a3d",
+                **({"drawing_settings": drawing_settings} if drawing_settings is not None else {}),
                 specification_rows=(
                     (
                         specification_rows
@@ -160,6 +162,7 @@ def _create_drawing(
     template: Path | None,
     include_assembly_requirements: bool = False,
     specification_rows: tuple[SpecificationRow, ...] = (),
+    drawing_settings: dict[str, object] | None = None,
 ) -> None:
     """Create a drawing through the KOMPAS API5 ``ksDocument2D`` interface.
 
@@ -226,11 +229,22 @@ def _create_drawing(
     document.ksOpenView(0)
     if packaging:
         _add_packaging_dimensions(document, model)
-    if include_assembly_requirements:
-        _add_assembly_technical_requirements(document, kompas, constants)
-        _add_assembly_specification(document, specification_rows)
-    elif model.suffix.casefold() == ".m3d":
-        _add_part_technical_requirements(document)
+    if drawing_settings is None:
+        if include_assembly_requirements:
+            _add_assembly_technical_requirements(document, kompas, constants)
+            _add_assembly_specification(document, specification_rows)
+        elif model.suffix.casefold() == ".m3d":
+            _add_part_technical_requirements(document)
+    else:
+        if drawing_settings.get("drawingRequirements", True):
+            key = "assemblyRequirements" if include_assembly_requirements else "partRequirements"
+            text = drawing_settings.get(key, "")
+            if isinstance(text, str):
+                for index, line in enumerate(reversed(text.splitlines())):
+                    if line and not document.ksText(_TECHNICAL_REQUIREMENTS_LEFT, _TECHNICAL_REQUIREMENTS_BOTTOM + index * _TECHNICAL_REQUIREMENTS_LINE_HEIGHT, 0.0, _TECHNICAL_REQUIREMENTS_TEXT_HEIGHT, 1.0, 0, line.replace("—", "-")):
+                        raise DrawingExportError("КОМПАС-3D не создал текст технических требований.")
+        if include_assembly_requirements and drawing_settings.get("drawingSpecification", True):
+            _add_assembly_specification(document, specification_rows)
     if not document.ksSaveDocument(str(filename)):
         raise DrawingExportError(f"КОМПАС-3D не сохранил {filename.name}.")
 
