@@ -20,6 +20,18 @@ import time
 import zipfile
 
 
+def updater_outcome(root: Path, pid: int) -> str | None:
+    """Wait for the updater's completion, not a file copied mid-installation."""
+    logs = root / "profile" / "PalletLab" / "logs"
+    for path in logs.glob(f"*/*-updater-{pid}.log"):
+        content = path.read_text(encoding="utf-8", errors="replace")
+        if "update.install.failed" in content:
+            return "failed"
+        if "update.install.completed" in content:
+            return "completed"
+    return None
+
+
 def main() -> int:
     workspace = Path(__file__).resolve().parents[1]
     root = (workspace / "build" / "update-e2e").resolve()
@@ -103,26 +115,35 @@ def main() -> int:
     events.unlink(missing_ok=True)
     (root / "requests.log").unlink(missing_ok=True)
     (root / "updater.pid").unlink(missing_ok=True)
+    result = app / "update-e2e-result.txt"
+    result.unlink(missing_ok=True)
     process = subprocess.Popen(  # noqa: S603 - isolated application built above, no shell.
         [str(app / "PalletLab.exe")], env=env, cwd=app, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     updater_handle = None
     try:
         deadline = time.monotonic() + 120
-        result = app / "update-e2e-result.txt"
-        while time.monotonic() < deadline and not result.exists():
+        completed = False
+        while time.monotonic() < deadline:
             if updater_handle is None and (root / "updater.pid").is_file():
                 from ctypes import wintypes
                 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
                 kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
                 kernel32.OpenProcess.restype = wintypes.HANDLE
                 updater_handle = kernel32.OpenProcess(0x0001, False, int((root / "updater.pid").read_text()))
+            if (root / "updater.pid").is_file():
+                outcome = updater_outcome(root, int((root / "updater.pid").read_text()))
+                if outcome == "failed":
+                    raise RuntimeError("The updater reported an installation failure; inspect its log")
+                if outcome == "completed":
+                    completed = True
+                    break
             if events.is_file() and '"event": "error"' in events.read_text(encoding="utf-8"):
                 raise RuntimeError(events.read_text(encoding="utf-8"))
             if process.poll() is not None and not (root / "updater.pid").exists():
                 raise RuntimeError(f"Test application exited before handoff: {process.returncode}")
             time.sleep(0.25)
-        if not result.is_file():
+        if not completed or not result.is_file():
             raise RuntimeError("Timed out waiting for isolated update")
         recorded = [json.loads(line)["event"] for line in events.read_text(encoding="utf-8").splitlines()]
         required_events = {"update_offered", "download_clicked", "download_verified", "unsaved_install_available", "project_saved"}

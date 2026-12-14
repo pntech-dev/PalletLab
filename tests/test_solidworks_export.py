@@ -26,6 +26,15 @@ from palletlab.core.materials import get_material
 from palletlab.exporters.drawings import SpecificationRow
 
 
+class _TestWorkingDirectory:
+    def GetCurrentWorkingDirectory(self):
+        return getattr(self, "working_directory", "previous-directory")
+
+    def SetCurrentWorkingDirectory(self, path):
+        self.working_directory = path
+        return True
+
+
 def _result():
     length = DirectionInput(70, 50, (1000,), 100, 100, 100, 100)
     width = DirectionInput(80, 60, (800,), 100, 100, 100, 100)
@@ -131,6 +140,36 @@ def test_solidworks_save_reports_api_error_and_does_not_overwrite(tmp_path):
     assert filename.read_text() == "existing"
     with pytest.raises(SolidWorksExportError, match="Папка для сохранения больше недоступна"):
         _save(api, Model(), tmp_path / "missing" / filename.name)
+
+
+def test_saving_imported_assembly_includes_referenced_components(tmp_path):
+    from types import SimpleNamespace
+    from palletlab.exporters.solidworks import _save
+
+    class Variant:
+        def __init__(self, _kind, value): self.value = value
+
+    options_seen = []
+    class Extension:
+        def _FlagAsMethod(self, _name): pass
+        def SaveAs(self, path, _version, options, _data, _errors, _warnings):
+            options_seen.append(options)
+            Path(path).touch()
+            return True
+
+    class Model:
+        def __init__(self): self.Extension = Extension()
+        def _FlagAsMethod(self, _name): pass
+        def ClearSelection2(self, _value): pass
+        def EditRebuild3(self): pass
+
+    api = {'Convert': SimpleNamespace(ToInt32=int),
+           'const': {'save_version': SimpleNamespace(swSaveAsCurrentVersion=0),
+                     'save_options': SimpleNamespace(swSaveAsOptions_Silent=1)},
+           'pythoncom': SimpleNamespace(VT_BYREF=0x4000, VT_I4=3, VT_DISPATCH=9),
+           'win32': SimpleNamespace(VARIANT=Variant)}
+    _save(api, Model(), tmp_path / 'equipment.SLDASM', save_references=True)
+    assert options_seen == [5]  # silent + save referenced components
 
 
 def test_export_directory_is_created_inside_chosen_parent_and_does_not_overwrite(tmp_path):
@@ -408,9 +447,9 @@ def test_step_import_uses_solidworks_neutral_file_import_api(tmp_path, monkeypat
         def __init__(self, _variant_type, value):
             self.value = value
 
-    class _Application:
+    class _Application(_TestWorkingDirectory):
         def __init__(self):
-            self.toggles = {111: False, 112: True, 113: True}
+            self.toggles = {111: False, 112: True, 113: True, 114: True}
 
         def GetUserPreferenceStringValue(self, preference):
             calls.append(("get_string", preference))
@@ -434,17 +473,19 @@ def test_step_import_uses_solidworks_neutral_file_import_api(tmp_path, monkeypat
             return import_data
 
         def LoadFile4(self, path, options, data, errors):
+            assert self.working_directory == str(tmp_path.resolve())
             calls.append(("load", path, options, data, errors))
             return imported_document
 
     saved = []
-    monkeypatch.setattr(solidworks, "_save", lambda _api, document, path: saved.append((document, path)))
+    monkeypatch.setattr(solidworks, "_save", lambda _api, document, path, **kwargs: saved.append((document, path, kwargs)))
+    monkeypatch.setattr(solidworks, "_validate_imported_assembly_paths", lambda *_, **_kwargs: None)
     api = {
         "pythoncom": SimpleNamespace(VT_BYREF=1, VT_I4=3),
         "win32": SimpleNamespace(VARIANT=_Variant),
         "const": {
             "user_preferences": SimpleNamespace(swDefaultTemplatePart=8, swDefaultTemplateAssembly=9),
-            "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113),
+            "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113, swUseFolderSearchRules=114),
         },
     }
 
@@ -461,11 +502,14 @@ def test_step_import_uses_solidworks_neutral_file_import_api(tmp_path, monkeypat
     assert ("set_string", 8, str(tmp_path / "part.prtdot")) in calls
     assert ("set_string", 8, "previous-template") in calls
     assert ("set_toggle", 111, False) in calls
-    assert application.toggles == {111: False, 112: True, 113: True}
+    assert application.toggles == {111: False, 112: True, 113: True, 114: True}
+    assert ("set_toggle", 114, False) in calls
+    assert ("set_toggle", 114, True) in calls
+    assert application.working_directory == "previous-directory"
     assert ("set_toggle", 112, False) in calls
     assert ("set_toggle", 112, True) in calls
     assert result == native_part.with_suffix(suffix)
-    assert saved == [(imported_document, result)]
+    assert saved == [(imported_document, result, {"save_references": True} if document_type == 2 else {})]
 
 
 def test_native_equipment_is_inserted_by_reference_without_step_import(tmp_path, monkeypatch):
@@ -543,11 +587,11 @@ def test_export_assembly_imports_step_before_adding_native_component(tmp_path, m
 
     assembly = _Assembly()
 
-    class _Application:
+    class _Application(_TestWorkingDirectory):
         ActiveDoc = assembly
 
         def __init__(self):
-            self.toggles = {111: False, 112: True, 113: True}
+            self.toggles = {111: False, 112: True, 113: True, 114: True}
 
         def GetUserPreferenceStringValue(self, _preference):
             return ""
@@ -582,7 +626,7 @@ def test_export_assembly_imports_step_before_adding_native_component(tmp_path, m
         "const": {
             "views": SimpleNamespace(swIsometricView=3),
             "user_preferences": SimpleNamespace(swDefaultTemplatePart=8, swDefaultTemplateAssembly=9),
-            "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113),
+            "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113, swUseFolderSearchRules=114),
         },
     }
 
@@ -979,10 +1023,10 @@ def test_step_import_restores_solidworks_preferences_on_failure(tmp_path):
     from types import SimpleNamespace
     from palletlab.exporters.solidworks import SolidWorksExportError, _import_step_model
 
-    class App:
+    class App(_TestWorkingDirectory):
         def __init__(self):
             self.paths = {8: "old-part", 9: "old-assembly"}
-            self.toggles = {111: False, 112: True, 113: True}
+            self.toggles = {111: False, 112: True, 113: True, 114: True}
         def GetUserPreferenceStringValue(self, key):
             return self.paths[key]
 
@@ -1002,12 +1046,13 @@ def test_step_import_restores_solidworks_preferences_on_failure(tmp_path):
 
     app = App()
     api = {"const": {"user_preferences": SimpleNamespace(swDefaultTemplatePart=8, swDefaultTemplateAssembly=9),
-                     "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113)}}
+                     "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113, swUseFolderSearchRules=114)}}
     with pytest.raises(SolidWorksExportError, match="параметры импорта"):
         _import_step_model(api, app, tmp_path / "source.step", tmp_path / "model.SLDPRT",
                            tmp_path / "part.prtdot", tmp_path / "assembly.asmdot")
     assert app.paths == {8: "old-part", 9: "old-assembly"}
-    assert app.toggles == {111: False, 112: True, 113: True}
+    assert app.toggles == {111: False, 112: True, 113: True, 114: True}
+    assert app.working_directory == "previous-directory"
 
 
 def test_step_import_retries_incompatible_source_with_converted_geometry(tmp_path, monkeypatch):
@@ -1017,10 +1062,10 @@ def test_step_import_retries_incompatible_source_with_converted_geometry(tmp_pat
     document = SimpleNamespace(GetType=lambda: 2)
     class Variant:
         def __init__(self, _kind, value): self.value = value
-    class App:
+    class App(_TestWorkingDirectory):
         def __init__(self):
             self.paths = {8: "part", 9: "assembly"}
-            self.flags = {111: False, 112: True, 113: True}
+            self.flags = {111: False, 112: True, 113: True, 114: True}
 
         def GetUserPreferenceStringValue(self, key):
             return self.paths[key]
@@ -1047,17 +1092,46 @@ def test_step_import_retries_incompatible_source_with_converted_geometry(tmp_pat
             return document
     api = {"pythoncom": SimpleNamespace(VT_BYREF=1, VT_I4=3), "win32": SimpleNamespace(VARIANT=Variant),
            "const": {"user_preferences": SimpleNamespace(swDefaultTemplatePart=8, swDefaultTemplateAssembly=9),
-                     "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113)}}
+                     "user_preference_toggles": SimpleNamespace(swAlwaysUseDefaultTemplates=111, swMultiCAD_Enable3DInterconnect=112, swImportMultBodyAsPartData=113, swUseFolderSearchRules=114)}}
     source = tmp_path / "source.step"
     converted = tmp_path / "palletlab-compatible.step"
     saved = []
     monkeypatch.setattr(solidworks, "_write_compatible_step", lambda src, dst: calls.append(("convert", src, dst)))
-    monkeypatch.setattr(solidworks, "_save", lambda _api, obj, path: saved.append((obj, path)))
+    monkeypatch.setattr(solidworks, "_validate_imported_assembly_paths", lambda *_, **_kwargs: None)
+    monkeypatch.setattr(solidworks, "_save", lambda _api, obj, path, **kwargs: saved.append((obj, path, kwargs)))
     result = solidworks._import_step_model(api, App(), source, tmp_path / "model.SLDPRT", tmp_path / "p.prtdot", tmp_path / "a.asmdot")
     assert ("convert", source, converted) in calls
     assert ("load", converted) in calls
-    assert saved == [(document, result)]
+    assert saved == [(document, result, {"save_references": True})]
     assert result.suffix == ".SLDASM"
+
+
+def test_imported_assembly_rejects_external_or_missing_component_paths(tmp_path):
+    from types import SimpleNamespace
+    from palletlab.exporters.solidworks import SolidWorksExportError, _validate_imported_assembly_paths
+
+    directory = tmp_path / "import"
+    directory.mkdir()
+    component = SimpleNamespace(GetPathName=lambda: str(directory / "part.SLDPRT"), IsVirtual=False)
+    assembly = SimpleNamespace(GetComponents=lambda _top_only: (component,))
+    api = {"win32": SimpleNamespace(Dispatch=lambda obj: obj)}
+    _validate_imported_assembly_paths(api, assembly, directory)
+    with pytest.raises(SolidWorksExportError, match="не сохранил файлы компонентов"):
+        _validate_imported_assembly_paths(api, assembly, directory, require_saved=True)
+    (directory / "part.SLDPRT").touch()
+    _validate_imported_assembly_paths(api, assembly, directory, require_saved=True)
+    (directory / "part.SLDPRT").unlink()
+    component.IsVirtual = True
+    _validate_imported_assembly_paths(api, assembly, directory, require_saved=True)
+    component.GetPathName = lambda: str(tmp_path / "outside.SLDPRT")
+    with pytest.raises(SolidWorksExportError, match="вне папки экспорта"):
+        _validate_imported_assembly_paths(api, assembly, directory)
+    component.GetPathName = lambda: ""
+    with pytest.raises(SolidWorksExportError, match="путь не указан"):
+        _validate_imported_assembly_paths(api, assembly, directory)
+    assembly.GetComponents = lambda _top_only: None
+    with pytest.raises(SolidWorksExportError, match="не вернул компоненты"):
+        _validate_imported_assembly_paths(api, assembly, directory)
 
 
 def test_compatible_step_preserves_solids_without_expanding_assembly(tmp_path):

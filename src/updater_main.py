@@ -13,9 +13,10 @@ import zipfile
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QProgressBar, QVBoxLayout
+from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QProgressBar, QVBoxLayout, QWidget
 
 from palletlab.ui.app_icon import application_icon
+from palletlab.ui.update_style import UPDATE_DIALOG_STYLE, UpdateDialogBase, close_button, open_repository
 
 
 class InstallWorker(QThread):
@@ -29,6 +30,7 @@ class InstallWorker(QThread):
 
     def run(self) -> None:
         staging: Path | None = None
+        installed = False
         logging.getLogger("palletlab.updater").info("update.install.start")
         try:
             self.progress.emit(10, "Ожидание завершения PalletLab…")
@@ -52,15 +54,17 @@ class InstallWorker(QThread):
                 raise RuntimeError("Архив обновления имеет неверную структуру.")
             self.progress.emit(70, "Установка новой версии…")
             _install_application_files(self.app_dir, extracted)
-            self.progress.emit(100, "Обновление установлено.")
-            logging.getLogger("palletlab.updater").info("update.install.completed")
-            self.finished_install.emit(str(self.app_dir / "PalletLab.exe"))
+            installed = True
         except Exception as exc:
             logging.getLogger("palletlab.updater").exception("update.install.failed")
             self.failed.emit(str(exc))
         finally:
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
+        if installed:
+            self.progress.emit(100, "Обновление установлено.")
+            logging.getLogger("palletlab.updater").info("update.install.completed")
+            self.finished_install.emit(str(self.app_dir / "PalletLab.exe"))
 
 
 def _running(pid: int) -> bool:
@@ -115,8 +119,9 @@ def _install_application_files(app_dir: Path, extracted: Path) -> None:
     """Overlay the new build and restore every replaced file after a failure."""
     backup = Path(tempfile.mkdtemp(prefix="palletlab-backup-", dir=app_dir.parent))
     replaced: list[tuple[Path, Path | None]] = []
+    preserve_backup = False
     try:
-        for source in (path for path in extracted.rglob("*") if path.is_file()):
+        for source in sorted(path for path in extracted.rglob("*") if path.is_file()):
             destination = app_dir / source.relative_to(extracted)
             previous = backup / source.relative_to(extracted) if destination.exists() else None
             if previous is not None:
@@ -125,15 +130,27 @@ def _install_application_files(app_dir: Path, extracted: Path) -> None:
             destination.parent.mkdir(parents=True, exist_ok=True)
             replaced.append((destination, previous))
             _replace_file(source, destination)
-    except Exception:
+    except Exception as install_error:
+        restore_errors: list[str] = []
         for destination, previous in reversed(replaced):
-            if previous is None:
-                destination.unlink(missing_ok=True)
-            else:
-                shutil.copy2(previous, destination)
+            try:
+                if previous is None:
+                    destination.unlink(missing_ok=True)
+                else:
+                    shutil.copy2(previous, destination)
+            except OSError as exc:
+                restore_errors.append(f"{destination.name}: {exc}")
+        if restore_errors:
+            preserve_backup = True
+            raise RuntimeError(
+                "Не удалось полностью восстановить файлы после ошибки обновления. "
+                f"Резервная копия сохранена в {backup}. "
+                + "; ".join(restore_errors)
+            ) from install_error
         raise
     finally:
-        shutil.rmtree(backup, ignore_errors=True)
+        if not preserve_backup:
+            shutil.rmtree(backup, ignore_errors=True)
 
 
 def _safe_extract_update(archive: zipfile.ZipFile, destination: Path) -> None:
@@ -173,64 +190,97 @@ def _replace_file(source: Path, destination: Path) -> None:
     raise RuntimeError(f"Не удалось заменить файл {destination.name}.") from last_error
 
 
-class UpdaterDialog(QDialog):
+class UpdaterDialog(UpdateDialogBase):
     def __init__(self, package: Path, app_dir: Path, pid: int) -> None:
         super().__init__()
-        self.setWindowTitle("Обновление PalletLab")
-        self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
-        self.setMinimumWidth(440)
-        self.setStyleSheet("""
-            QDialog { background: #fbfaf7; color: #273033; font-family: 'Segoe UI'; font-size: 13px; }
-            QLabel#updateTitle { color: #273033; font-size: 20px; font-weight: 600; }
-            QLabel#updateStatus { color: #56615f; font-size: 13px; }
-            QProgressBar { background: #e6e6e1; border: none; border-radius: 5px; height: 10px; }
-            QProgressBar::chunk { background: #b86131; border-radius: 5px; }
-            QPushButton { min-height: 32px; padding: 0 14px; border: 1px solid transparent;
-                          border-radius: 8px; background: #315b61; color: white; font-weight: 600; }
-            QPushButton:hover:!disabled { background: #25474d; }
-            QPushButton:disabled { background: #d5dbd9; color: #8c9794; }
-            QPushButton#secondary { border: 1px solid #c4c8c4; background: #fffefb; color: #3b5357; }
-            QPushButton#secondary:hover { background: #f2f1ec; }
-        """)
-        title = QLabel("Обновление PalletLab")
+        self.setObjectName("updateDialog")
+        self.setWindowTitle("Обновление Pallet Lab")
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedWidth(512)
+        self.setStyleSheet(UPDATE_DIALOG_STYLE)
+        title = QLabel("Обновление Pallet Lab")
         title.setObjectName("updateTitle")
+        self.close_icon = close_button()
+        self.close_icon.setEnabled(False)
+        self.close_icon.clicked.connect(self.reject)
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        header.addWidget(self.close_icon)
         self.label = QLabel("Подготовка обновления…")
         self.label.setObjectName("updateStatus")
         self.label.setWordWrap(True)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setAccessibleName("Ход установки обновления")
+        self.percent = QLabel("0%")
+        self.percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        status = QHBoxLayout()
+        status.addWidget(self.label, 1)
+        status.addWidget(self.percent)
         self.close_button, self.open_button = QPushButton("Закрыть"), QPushButton("Открыть")
         self.close_button.setObjectName("secondary")
+        self.close_button.setEnabled(False)
         self.open_button.setEnabled(False)
         self.close_button.clicked.connect(self.reject)
         self.open_button.clicked.connect(self._open)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
-        layout.addWidget(title)
-        layout.addWidget(self.label)
-        layout.addWidget(self.bar)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QWidget(self)
+        card.setObjectName("updateCard")
+        outer.addWidget(card)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(24)
+        layout.addLayout(header)
+        content = QVBoxLayout()
+        content.setSpacing(8)
+        content.addLayout(status)
+        content.addWidget(self.bar)
+        layout.addLayout(content)
         buttons = QHBoxLayout()
-        buttons.addStretch()
-        buttons.addWidget(self.close_button)
-        buttons.addWidget(self.open_button)
+        buttons.setSpacing(8)
+        buttons.addWidget(self.close_button, 1)
+        buttons.addWidget(self.open_button, 1)
         layout.addLayout(buttons)
+        repository = QPushButton("Что нового?")
+        repository.setObjectName("repository")
+        repository.clicked.connect(open_repository)
+        layout.addWidget(repository)
         self.executable = ""
         self.worker = InstallWorker(package, app_dir, pid)
-        self.worker.progress.connect(lambda value, text: (self.bar.setValue(value), self.label.setText(text)))
+        self.worker.progress.connect(self._progress)
         self.worker.finished_install.connect(self._done)
         self.worker.failed.connect(self._failed)
         self.worker.start()
 
+    def _progress(self, value: int, text: str) -> None:
+        self.bar.setValue(value)
+        self.percent.setText(f"{value}%")
+        self.label.setText(text)
+
     def _done(self, executable: str) -> None:
         self.executable = executable
         self.open_button.setEnabled(True)
+        self.close_button.setEnabled(True)
+        self.close_icon.setEnabled(True)
 
     def _failed(self, message: str) -> None:
         self.label.setText("Не удалось установить обновление: " + message)
         self.label.setWordWrap(True)
-        self.close_button.setText("Закрыть")
+        self.close_button.setEnabled(True)
+        self.close_icon.setEnabled(True)
+
+    def reject(self) -> None:
+        if self.worker.isRunning():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self.worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _open(self) -> None:
         subprocess.Popen([self.executable], cwd=str(Path(self.executable).parent))  # noqa: S603 - executable was installed from a verified archive.

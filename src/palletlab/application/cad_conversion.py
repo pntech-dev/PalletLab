@@ -14,6 +14,17 @@ class CadConversionError(RuntimeError):
     """The source CAD application could not safely export the model."""
 
 
+def remove_converted_step(output: Path, project_folder: str | None, source: Path) -> None:
+    """Remove only the intermediate copies created for a cross-CAD export."""
+    package = output if project_folder is None else output.parent / 'УЧ-Поддон'
+    directory = package / 'Модель_экспорта'
+    for name in {source.name, 'palletlab-compatible.step', 'palletlab-compatible-copy.step'}:
+        try:
+            (directory / name).unlink(missing_ok=True)
+        except OSError:
+            LOGGER.warning('Could not remove temporary converted STEP', exc_info=True)
+
+
 @contextmanager
 def cross_cad_source(source: Path | None, target: str):
     """Supply a temporary STEP only when source and target CAD differ."""

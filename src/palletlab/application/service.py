@@ -498,7 +498,7 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
-        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source
+        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source, remove_converted_step
         try:
             if include_export_model:
                 with cross_cad_source(step_model_path, 'kompas') as export_source:
@@ -509,8 +509,11 @@ class ApplicationService:
                         include_assembly,
                         step_model_path=export_source,
                         placement_matrix=placement_matrix,
+                        **({"geometry_source_path": step_model_path} if export_source != step_model_path else {}),
                         **({"project_folder": project_folder} if project_folder is not None else {}),
                     )
+                    if export_source != step_model_path:
+                        remove_converted_step(Path(output), project_folder, export_source)
             else:
                 output = export_kompas_pallet(result, directory, state.material_id, include_assembly,
                                               **({"project_folder": project_folder} if project_folder is not None else {}))
@@ -561,7 +564,7 @@ class ApplicationService:
         step_model_path, placement_matrix, error = _step_export_data(state, include_export_model, result.pallet_height)
         if error:
             return {"ok": False, "error": error}
-        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source
+        from palletlab.application.cad_conversion import CadConversionError, cross_cad_source, remove_converted_step
         class ExportWarnings(list[str]):
             def append(self, message: str) -> None:
                 super().append(message)
@@ -597,6 +600,8 @@ class ApplicationService:
                         placement_matrix=placement_matrix,
                         **({"project_folder": project_folder} if project_folder is not None else {}),
                     )
+                    if export_source != step_model_path:
+                        remove_converted_step(Path(output), project_folder, export_source)
             else:
                 output = export_solidworks_pallet(
                     result,

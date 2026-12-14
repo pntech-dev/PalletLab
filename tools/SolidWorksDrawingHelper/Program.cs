@@ -716,16 +716,6 @@ static void RemoveSurfaceFinishSymbols(DrawingDoc drawing, ModelDoc2 drawingMode
     }
 }
 
-static void AddAssemblyTechnicalRequirements(DrawingDoc drawing, ModelDoc2 drawingModel)
-{
-    AddTechnicalRequirements(drawing, drawingModel, AssemblyTechnicalRequirements);
-}
-
-static void AddPartTechnicalRequirements(DrawingDoc drawing, ModelDoc2 drawingModel)
-{
-    AddTechnicalRequirements(drawing, drawingModel, PartTechnicalRequirements);
-}
-
 static void AddTechnicalRequirements(DrawingDoc drawing, ModelDoc2 drawingModel, string requirements)
 {
     // Insert a free-standing native note, rather than an annotation tied to a

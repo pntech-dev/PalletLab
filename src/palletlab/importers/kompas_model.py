@@ -56,6 +56,93 @@ def _can_share_geometry(part):
         return False
 
 
+def incomplete_component_bounds(filename: str | Path, component_names: tuple[str, ...]):
+    """Return conservative source-space boxes for every incomplete component instance.
+
+    API5 component bounds are expressed in the parent component's coordinates.
+    Reopen read-only and transform all eight box corners through the parent tree.
+    A missing or changed document makes the result unusable.
+    """
+    from itertools import product
+    import pythoncom
+    from win32com.client import Dispatch, gencache
+
+    path = Path(filename).expanduser().resolve()
+    expected = {str(Path(name).expanduser().resolve()).casefold() for name in component_names}
+    if not expected:
+        return ()
+    pythoncom.CoInitialize()
+    doc = None
+    opened_here = False
+    try:
+        api = gencache.EnsureModule('{69AC2981-37C0-4379-84FD-5DD2F3C0A520}', 0, 1, 0)
+        app = api.IApplication(Dispatch('Kompas.Application.7'))
+        app5 = Dispatch('Kompas.Application.5')
+        documents = app.Documents
+        existing = []
+        for index in range(documents.Count):
+            item = documents.Item(index)
+            if item is None:
+                continue
+            opened = api.IKompasDocument(item)
+            if opened.Changed:
+                return None
+            existing.append(opened)
+            if str(opened.PathName).casefold() == str(path).casefold():
+                doc = opened
+        if doc is None:
+            doc = documents.Open(str(path), False, True)
+            opened_here = True
+        if doc is None:
+            return None
+        root = api.IKompasDocument3D(doc).TopPart
+        found = set()
+        boxes = []
+
+        def visit(part, parent, is_root=False):
+            if not is_root and part.Hidden:
+                return
+            if not is_root and part.LoadState != 0:
+                raise ValueError('component is not fully loaded')
+            name = str(Path(str(part.FileName or path)).expanduser().resolve()).casefold()
+            if name in expected:
+                obj = app5.TransferInterface(part, 1, 0)
+                bounds = obj.GetGabarit(True, True, 0., 0., 0., 0., 0., 0.)
+                if not isinstance(bounds, tuple) or len(bounds) != 7 or not bounds[0]:
+                    raise ValueError('component bounds unavailable')
+                values = np.asarray(bounds[1:], dtype=float)
+                if not np.isfinite(values).all() or np.any(values[:3] > values[3:]):
+                    raise ValueError('invalid component bounds')
+                corners = np.asarray(list(product(*zip(values[:3], values[3:]))), dtype=float)
+                transformed = corners @ parent[:3, :3] + parent[3, :3]
+                if not np.isfinite(transformed).all():
+                    raise ValueError('invalid component placement')
+                boxes.append((transformed.min(axis=0), transformed.max(axis=0)))
+                found.add(name)
+            for index in range(part.Parts.Count):
+                child = api.IPart7(part.Parts.Item(index))
+                matrix = np.asarray(child.Placement.GetMatrix3D(), dtype=float).reshape(4, 4)
+                if not np.isfinite(matrix).all() or not np.allclose(matrix[:, 3], (0, 0, 0, 1)):
+                    raise ValueError('invalid component placement')
+                visit(child, matrix @ parent)
+
+        visit(root, np.eye(4), True)
+        if found != expected or doc.Changed or any(item.Changed for item in existing):
+            return None
+        return tuple(boxes)
+    except Exception:
+        LOGGER.warning('kompas.incomplete_component_bounds.failed', exc_info=True)
+        return None
+    finally:
+        try:
+            if doc is not None and opened_here and not doc.Changed:
+                doc.Close(0)
+        except Exception:
+            LOGGER.warning('kompas.incomplete_component_bounds.close_failed', exc_info=True)
+        finally:
+            pythoncom.CoUninitialize()
+
+
 def load_kompas_model(filename: str | Path, progress=None, diagnostics=None) -> ImportedStepModel:
     """Read face meshes directly from a saved KOMPAS document and cache them."""
     import pythoncom

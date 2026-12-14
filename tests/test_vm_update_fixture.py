@@ -12,6 +12,21 @@ import pytest
 from palletlab import update_service
 
 
+def test_e2e_waits_for_matching_updater_completion_log(tmp_path):
+    namespace = runpy.run_path(str(Path(__file__).with_name("run_update_e2e.py")))
+    outcome = namespace["updater_outcome"]
+    logs = tmp_path / "profile" / "PalletLab" / "logs" / "session"
+    logs.mkdir(parents=True)
+    (logs / "session-updater-11.log").write_text("update.install.completed", encoding="utf-8")
+    active = logs / "session-updater-12.log"
+    active.write_text("update.install.start", encoding="utf-8")
+    assert outcome(tmp_path, 12) is None
+    active.write_text("update.install.start\nupdate.install.completed", encoding="utf-8")
+    assert outcome(tmp_path, 12) == "completed"
+    active.write_text("update.install.failed", encoding="utf-8")
+    assert outcome(tmp_path, 12) == "failed"
+
+
 def test_local_fixture_uses_real_release_and_checksum(tmp_path, monkeypatch):
     install = tmp_path / "Programs" / "PalletLab-VM-Update-Test"
     release_dir = install / "TestRelease"

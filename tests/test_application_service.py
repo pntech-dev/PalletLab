@@ -511,6 +511,11 @@ def test_cross_cad_export_receives_temporary_step(tmp_path, monkeypatch, extensi
         assert step.read_bytes() == b'STEP'
         assert kwargs['placement_matrix'] == tuple(tuple(row) for row in matrix)
         seen.append(step)
+        model_directory = tmp_path / 'output' / 'Модель_экспорта'
+        model_directory.mkdir(parents=True)
+        (model_directory / step.name).write_bytes(b'STEP')
+        (model_directory / 'palletlab-compatible.step').write_bytes(b'STEP')
+        (model_directory / 'model.native').write_bytes(b'CAD')
         return tmp_path / 'output'
     if target == 'kompas':
         monkeypatch.setattr('palletlab.importers.step_model.missing_native_dependencies', lambda _: ())
@@ -522,6 +527,9 @@ def test_cross_cad_export_receives_temporary_step(tmp_path, monkeypatch, extensi
         response = service.export_solidworks(project, str(tmp_path), {}, include_export_model=True)
     assert response['ok'], response
     assert len(seen) == 1 and not seen[0].exists()
+    assert not (tmp_path / 'output' / 'Модель_экспорта' / seen[0].name).exists()
+    assert not (tmp_path / 'output' / 'Модель_экспорта' / 'palletlab-compatible.step').exists()
+    assert (tmp_path / 'output' / 'Модель_экспорта' / 'model.native').is_file()
 
 
 def test_step_export_tracks_current_pallet_height_and_keeps_saved_placement(tmp_path, monkeypatch) -> None:

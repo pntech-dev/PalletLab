@@ -866,16 +866,100 @@ def test_packaging_scale_uses_full_model_bounds_and_rejects_missing_bounds(tmp_p
 
 def test_packaging_drawing_displays_model_dimensions(tmp_path):
     import json
+    import os
     from palletlab.exporters.kompas import _add_packaging_dimensions
 
     model = tmp_path / "УЧ-Поддон.a3d"
+    model.touch()
+    stat = model.stat()
+    source = tmp_path / "equipment.m3d"
+    source.touch()
+    source_stat = source.stat()
+    pallet = tmp_path / "pallet.a3d"
+    pallet.touch()
+    pallet_stat = pallet.stat()
     (tmp_path / ".palletlab-packaging-bounds.json").write_text(
-        json.dumps({"dimensions": [3050, 1600, 2100.125]}), encoding="utf-8"
+        json.dumps({"dimensions": [3050, 1600, 2498.259], "display_dimensions": [3050, 1600, 2466.795],
+                    "model_signature": [stat.st_size, stat.st_mtime_ns],
+                    "pallet_dependencies": [[str(pallet), pallet_stat.st_size, pallet_stat.st_mtime_ns]],
+                    "source_dependencies": [[str(source), source_stat.st_size, source_stat.st_mtime_ns]]}), encoding="utf-8"
     )
     texts = []
     document = SimpleNamespace(ksText=lambda *args: texts.append(args[-1]) or 1)
     _add_packaging_dimensions(document, model)
-    assert texts == ["Габаритные размеры: 3050 × 1600 × 2100.125 мм*"]
+    assert texts == ["Габаритные размеры (прибл.): 3050 × 1600 × 2466.8 мм*"]
+    source.write_bytes(b"changed")
+    _add_packaging_dimensions(document, model)
+    assert texts[-1] == "Габаритные размеры уточнить по модели*"
+    source.write_bytes(b"")
+    os.utime(source, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+    pallet.write_bytes(b"changed")
+    _add_packaging_dimensions(document, model)
+    assert texts[-1] == "Габаритные размеры уточнить по модели*"
+    pallet.write_bytes(b"")
+    os.utime(pallet, ns=(pallet_stat.st_atime_ns, pallet_stat.st_mtime_ns))
+    model.write_bytes(b"changed")
+    _add_packaging_dimensions(document, model)
+    assert texts[-1] == "Габаритные размеры уточнить по модели*"
+
+
+def test_packaging_drawing_does_not_display_unverified_legacy_bounds(tmp_path):
+    import json
+    from palletlab.exporters.kompas import _add_packaging_dimensions
+
+    model = tmp_path / "УЧ-Поддон.a3d"
+    (tmp_path / ".palletlab-packaging-bounds.json").write_text(
+        json.dumps({"dimensions": [1700, 3050, 2498.259]}), encoding="utf-8"
+    )
+    texts = []
+    _add_packaging_dimensions(SimpleNamespace(ksText=lambda *args: texts.append(args[-1]) or 1), model)
+    assert texts == ["Габаритные размеры уточнить по модели*"]
+
+
+def test_mesh_package_dimensions_include_rotation_translation_and_beams(monkeypatch, tmp_path):
+    import numpy as np
+    from palletlab.core.models import Beam3D
+    from palletlab.exporters.kompas import _mesh_package_dimensions
+    from palletlab.importers import step_model
+
+    model = SimpleNamespace(mesh=SimpleNamespace(points=np.array([[0, 0, 0], [2, 3, 4]])),
+                            visual_only_components=(), dependencies=())
+    monkeypatch.setattr(step_model, "load_cached_step_model", lambda _source: model)
+    result = SimpleNamespace(beams_3d=(Beam3D(5, 0, 1, 10, 2, 2, "length"),))
+    matrix = ((0, -1, 0, 10), (1, 0, 0, 20), (0, 0, 1, 30), (0, 0, 0, 1))
+    source = tmp_path / "model.step"
+    source.touch()
+    dependencies = []
+    assert _mesh_package_dimensions(source, matrix, result, dependencies) == [10, 23, 34]
+    assert dependencies == [(str(source.resolve()), source.stat().st_size, source.stat().st_mtime_ns)]
+    model.visual_only_components = ("unresolved",)
+    assert _mesh_package_dimensions(tmp_path / "model.step", matrix, result) is None
+    model.visual_only_components = ()
+    model.dependencies = (("missing.m3d", -1, -1),)
+    assert _mesh_package_dimensions(tmp_path / "model.step", matrix, result) is None
+
+
+def test_incomplete_kompas_component_must_be_contained_in_visible_bounds(monkeypatch, tmp_path):
+    import numpy as np
+    from palletlab.core.models import Beam3D
+    from palletlab.exporters.kompas import _mesh_package_dimensions
+    from palletlab.importers import kompas_model, step_model
+
+    source = tmp_path / "model.a3d"
+    source.touch()
+    model = SimpleNamespace(mesh=SimpleNamespace(points=np.array([[0, 0, 0], [100, 100, 100]])),
+                            visual_only_components=("partial.m3d",), dependencies=())
+    monkeypatch.setattr(step_model, "load_cached_step_model", lambda _source: model)
+    result = SimpleNamespace(beams_3d=(Beam3D(5, 0, 1, 10, 2, 2, "length"),))
+    matrix = ((0, -1, 0, 100), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+    monkeypatch.setattr(kompas_model, "incomplete_component_bounds", lambda *_: (([20, 20, 20], [80, 80, 80]),))
+    assert _mesh_package_dimensions(source, matrix, result) == [100, 101, 100]
+    monkeypatch.setattr(kompas_model, "incomplete_component_bounds", lambda *_: (([20, 20, 20], [101, 80, 80]),))
+    assert _mesh_package_dimensions(source, matrix, result) is None
+    monkeypatch.setattr(kompas_model, "incomplete_component_bounds", lambda *_: (([20, 20, 20], [float('nan'), 80, 80]),))
+    assert _mesh_package_dimensions(source, matrix, result) is None
+    monkeypatch.setattr(kompas_model, "incomplete_component_bounds", lambda *_: None)
+    assert _mesh_package_dimensions(source, matrix, result) is None
 
 
 @pytest.mark.parametrize(

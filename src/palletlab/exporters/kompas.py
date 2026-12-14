@@ -250,11 +250,26 @@ def _create_drawing(
 
 
 def _add_packaging_dimensions(document, model: Path) -> None:
-    """Show actual package dimensions in the free area below the views."""
-    dimensions = _packaging_dimensions(model)
-    values = " × ".join(f"{value:.3f}".rstrip("0").rstrip(".") for value in dimensions)
+    """Show mesh-based estimates rather than the conservative CAD bounding box."""
+    try:
+        data = json.loads(model.with_name(".palletlab-packaging-bounds.json").read_text(encoding="utf-8"))
+        stat = model.stat()
+        if data["model_signature"] != [stat.st_size, stat.st_mtime_ns]:
+            raise ValueError("packaging model changed")
+        for path, size, modified in (*data.get("source_dependencies", ()), *data.get("pallet_dependencies", ())):
+            dependency = Path(path).stat()
+            if (dependency.st_size, dependency.st_mtime_ns) != (size, modified):
+                raise ValueError("packaging component changed")
+        values = data["display_dimensions"]
+        dimensions = tuple(float(value) for value in values)
+        if len(dimensions) != 3 or not all(math.isfinite(value) and value > 0 for value in dimensions):
+            raise ValueError("invalid display dimensions")
+        formatted = " × ".join(f"{value:.1f}".rstrip("0").rstrip(".") for value in dimensions)
+        text = f"Габаритные размеры (прибл.): {formatted} мм*"
+    except (OSError, ValueError, TypeError, KeyError):
+        text = "Габаритные размеры уточнить по модели*"
     if not document.ksText(_TECHNICAL_REQUIREMENTS_LEFT, 115.0, 0.0, _TECHNICAL_REQUIREMENTS_TEXT_HEIGHT,
-                           1.0, 0, f"Габаритные размеры: {values} мм*"):
+                           1.0, 0, text):
         raise DrawingExportError("КОМПАС-3D не создал габаритные размеры упаковочной сборки.")
 
 
@@ -555,6 +570,7 @@ def export_pallet(
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
     project_folder: str | None = None,
+    geometry_source_path: str | Path | None = None,
 ) -> Path:
     """Create KOMPAS M3D parts and optionally an A3D assembly."""
     if (step_model_path is None) != (placement_matrix is None):
@@ -574,9 +590,10 @@ def export_pallet(
     api["pythoncom"].CoInitialize()
     try:
         if project_folder is None:
-            return _export(api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix)
+            return _export(api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix,
+                           geometry_source_path=geometry_source_path)
         return _export(api, result, output, get_material(material_id), include_assembly, step_model_path, placement_matrix,
-                       packaging_directory)
+                       packaging_directory, geometry_source_path)
     except Exception as exc:
         shutil.rmtree(output, ignore_errors=True)
         raise KompasExportError(str(exc)) from exc
@@ -610,6 +627,7 @@ def _export(
     step_model_path: str | Path | None = None,
     placement_matrix: Sequence[Sequence[float]] | None = None,
     packaging_directory: Path | None = None,
+    geometry_source_path: str | Path | None = None,
 ) -> Path:
     if (step_model_path is None) != (placement_matrix is None):
         raise KompasExportError("Для модели экспорта нужны STEP-файл и матрица размещения.")
@@ -654,6 +672,8 @@ def _export(
                 Path(step_model_path),
                 placement_matrix,
                 (packaging_directory or output) / "УЧ-Поддон.a3d",
+                result,
+                Path(geometry_source_path or step_model_path),
             )
     return output
 
@@ -836,6 +856,8 @@ def _create_export_assembly(
     step_model_path: Path,
     placement_matrix: Sequence[Sequence[float]],
     filename: Path,
+    result: PalletResult | None = None,
+    geometry_source_path: Path | None = None,
 ) -> None:
     """Create a package assembly from the pallet and placed imported model."""
     if len(placement_matrix) != 4 or any(len(row) != 4 for row in placement_matrix):
@@ -886,13 +908,90 @@ def _create_export_assembly(
         raise KompasExportError("КОМПАС вернул некорректные габариты упаковочной сборки.")
     if not assembly.SaveAs(str(filename)):
         raise KompasExportError(f"Не удалось сохранить {filename.name}.")
-    filename.with_name(".palletlab-packaging-bounds.json").write_text(
-        json.dumps({"dimensions": dimensions}), encoding="utf-8"
-    )
+    metadata = {"dimensions": dimensions}
+    if result is not None:
+        dependencies: list[tuple[str, int, int]] = []
+        native_source = step_model_path.suffix.lower() in {".a3d", ".m3d"}
+        display_dimensions = _mesh_package_dimensions(
+            geometry_source_path or step_model_path, placement_matrix, result, dependencies if native_source else None
+        )
+        if display_dimensions is not None:
+            metadata["display_dimensions"] = display_dimensions
+            stat = filename.stat()
+            metadata["model_signature"] = [stat.st_size, stat.st_mtime_ns]
+            pallet_dependencies = []
+            for path in (pallet_assembly, *pallet_assembly.parent.glob("*.m3d")):
+                stat = path.stat()
+                pallet_dependencies.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns))
+            metadata["pallet_dependencies"] = pallet_dependencies
+            if native_source:
+                metadata["source_dependencies"] = dependencies
+    filename.with_name(".palletlab-packaging-bounds.json").write_text(json.dumps(metadata), encoding="utf-8")
     try:
         assembly.ZoomPrevNextOrAll(0)
     except Exception:
         LOGGER.debug("KOMPAS does not support optional package-assembly zoom.", exc_info=True)
+
+
+def _mesh_package_dimensions(
+    source: Path, placement_matrix: Sequence[Sequence[float]], result: PalletResult,
+    dependencies: list[tuple[str, int, int]] | None = None,
+) -> list[float] | None:
+    """Estimate visible geometry bounds after placement, including the actual pallet beams."""
+    try:
+        import numpy as np
+        from palletlab.importers.step_model import _dependencies_current, load_cached_step_model
+
+        model = load_cached_step_model(source)
+        if (model is None or not result.beams_3d
+                or any((size, modified) == (-1, -1) for _, size, modified in model.dependencies)):
+            return None
+        source_stat = source.stat()
+        points = np.asarray(model.mesh.points, dtype=float)
+        matrix = np.asarray(placement_matrix, dtype=float)
+        if points.ndim != 2 or points.shape[1] != 3 or len(points) == 0 or matrix.shape != (4, 4):
+            return None
+        if not np.isfinite(points).all() or not np.isfinite(matrix).all() or not np.allclose(matrix[3], (0, 0, 0, 1)):
+            return None
+        minimum = np.full(3, np.inf)
+        maximum = np.full(3, -np.inf)
+        for start in range(0, len(points), 250_000):
+            placed = points[start:start + 250_000] @ matrix[:3, :3].T + matrix[:3, 3]
+            minimum = np.minimum(minimum, placed.min(axis=0))
+            maximum = np.maximum(maximum, placed.max(axis=0))
+        for beam in result.beams_3d:
+            x, y, z, _ = _placement(beam)
+            minimum = np.minimum(minimum, (x - beam.size_x if beam.orientation == "width" else x, y, z))
+            maximum = np.maximum(maximum, (x if beam.orientation == "width" else x + beam.size_x,
+                                            y + beam.size_y, z + beam.size_z))
+        if model.visual_only_components:
+            if source.suffix.lower() not in {".a3d", ".m3d"}:
+                return None
+            from itertools import product
+            from palletlab.importers.kompas_model import incomplete_component_bounds
+
+            boxes = incomplete_component_bounds(source, model.visual_only_components)
+            if not boxes:
+                return None
+            for lower, upper in boxes:
+                corners = np.asarray(list(product(*zip(lower, upper))), dtype=float)
+                placed = corners @ matrix[:3, :3].T + matrix[:3, 3]
+                if (not np.isfinite(placed).all() or (placed.min(axis=0) < minimum - 1e-6).any()
+                        or (placed.max(axis=0) > maximum + 1e-6).any()):
+                    return None
+            current = source.stat()
+            if ((current.st_size, current.st_mtime_ns) != (source_stat.st_size, source_stat.st_mtime_ns)
+                    or not _dependencies_current(model.dependencies)):
+                return None
+        dimensions = maximum - minimum
+        if dependencies is not None:
+            stat = source.stat()
+            dependencies.extend(model.dependencies)
+            dependencies.append((str(source.resolve()), stat.st_size, stat.st_mtime_ns))
+        return dimensions.tolist() if np.isfinite(dimensions).all() and (dimensions > 0).all() else None
+    except (OSError, ValueError, TypeError, AttributeError, ImportError):
+        LOGGER.warning("Could not calculate package dimensions from cached geometry", exc_info=True)
+        return None
 
 
 def _import_step_model(kompas, constants3d, step_path: Path, native_model: Path) -> Path:

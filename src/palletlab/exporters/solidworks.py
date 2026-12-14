@@ -822,7 +822,7 @@ def _ensure_material_library_is_configured(api: dict[str, object], sw, library: 
         ) from exc
 
 
-def _save(api, model, filename: Path) -> None:
+def _save(api, model, filename: Path, *, save_references: bool = False) -> None:
     if not filename.parent.is_dir():
         raise SolidWorksExportError(f"Папка для сохранения больше недоступна: {filename.parent}.")
     if filename.exists():
@@ -832,6 +832,10 @@ def _save(api, model, filename: Path) -> None:
     model.EditRebuild3()
     version = int(api["Convert"].ToInt32(api["const"]["save_version"].swSaveAsCurrentVersion))
     options = int(api["Convert"].ToInt32(api["const"]["save_options"].swSaveAsOptions_Silent))
+    if save_references:
+        # STEP assemblies contain unsaved imported components. Without this
+        # flag SolidWorks saves the assembly but loses them on reopening.
+        options |= 4  # swSaveAsOptions_SaveReferenced
     if hasattr(model, "_FlagAsMethod"):
         extension = model.Extension
         _flag_methods(extension, "SaveAs")
@@ -1033,12 +1037,26 @@ def _import_step_model(
     always_default_preference = api["const"]["user_preference_toggles"].swAlwaysUseDefaultTemplates
     interconnect_preference = api["const"]["user_preference_toggles"].swMultiCAD_Enable3DInterconnect
     multibody_preference = api["const"]["user_preference_toggles"].swImportMultBodyAsPartData
+    search_folders_preference = api["const"]["user_preference_toggles"].swUseFolderSearchRules
     previous_template = application.GetUserPreferenceStringValue(template_preference)
     previous_assembly = application.GetUserPreferenceStringValue(assembly_preference)
     previous_always_default = application.GetUserPreferenceToggle(always_default_preference)
     previous_interconnect = application.GetUserPreferenceToggle(interconnect_preference)
     previous_multibody = application.GetUserPreferenceToggle(multibody_preference)
+    previous_search_folders = application.GetUserPreferenceToggle(search_folders_preference)
+    _flag_methods(application, "GetCurrentWorkingDirectory", "SetCurrentWorkingDirectory")
     try:
+        previous_directory = application.GetCurrentWorkingDirectory()
+        if not isinstance(previous_directory, str) or not previous_directory:
+            raise ValueError("SolidWorks не вернул текущую папку")
+    except Exception as exc:
+        raise SolidWorksExportError("Не удалось определить рабочую папку SolidWorks перед импортом STEP.") from exc
+    try:
+        if not application.SetCurrentWorkingDirectory(str(imported_part.parent.resolve())):
+            raise SolidWorksExportError("Не удалось задать папку экспорта для компонентов STEP в SolidWorks.")
+        application.SetUserPreferenceToggle(search_folders_preference, False)
+        if application.GetUserPreferenceToggle(search_folders_preference):
+            raise SolidWorksExportError("Не удалось отключить поиск компонентов вне папки экспорта SolidWorks.")
         if not application.SetUserPreferenceStringValue(template_preference, str(part_template)):
             raise SolidWorksExportError("Не удалось временно настроить шаблон детали для импорта STEP в SolidWorks.")
         if not application.SetUserPreferenceStringValue(assembly_preference, str(assembly_template)):
@@ -1094,10 +1112,26 @@ def _import_step_model(
         if name_for:
             imported_part = imported_part.with_name(name_for("assembly" if document_type == 2 else "part", imported_part.stem) + ".SLDPRT")
         native_model = imported_part.with_suffix(".SLDASM") if document_type == 2 else imported_part
-        _save(api, imported, native_model)
+        if document_type == 2:
+            _validate_imported_assembly_paths(api, imported, native_model.parent)
+            _save(api, imported, native_model, save_references=True)
+            _validate_imported_assembly_paths(api, imported, native_model.parent, require_saved=True)
+        else:
+            _save(api, imported, native_model)
         return native_model
     finally:
         restore_errors = []
+        try:
+            application.SetUserPreferenceToggle(search_folders_preference, previous_search_folders)
+            if application.GetUserPreferenceToggle(search_folders_preference) != previous_search_folders:
+                restore_errors.append("поиск компонентов")
+        except Exception as exc:
+            restore_errors.append(f"поиск компонентов: {exc}")
+        try:
+            if not application.SetCurrentWorkingDirectory(previous_directory):
+                restore_errors.append("рабочая папка")
+        except Exception as exc:
+            restore_errors.append(f"рабочая папка: {exc}")
         try:
             if not application.SetUserPreferenceStringValue(template_preference, previous_template):
                 restore_errors.append("шаблон детали")
@@ -1131,6 +1165,40 @@ def _import_step_model(
                 "Не удалось восстановить настройки SolidWorks после импорта STEP: "
                 + ", ".join(restore_errors)
             )
+
+
+def _validate_imported_assembly_paths(
+    api: dict[str, object], assembly, directory: Path, *, require_saved: bool = False,
+) -> None:
+    """Never save referenced documents outside the newly created import folder."""
+    try:
+        _flag_methods(assembly, "GetComponents")
+        components = assembly.GetComponents(False)
+        if components is None:
+            raise SolidWorksExportError("SolidWorks не вернул компоненты импортированной сборки; сохранение отменено.")
+        root = directory.resolve()
+        missing: set[Path] = set()
+        for item in components:
+            component = api["win32"].Dispatch(item)
+            _flag_methods(component, "GetPathName")
+            name = component.GetPathName()
+            if not isinstance(name, str) or not name or not Path(name).resolve().is_relative_to(root):
+                raise SolidWorksExportError(
+                    "Импортированная сборка SolidWorks ссылается на компонент вне папки экспорта: "
+                    f"{name or 'путь не указан'}. Сохранение отменено."
+                )
+            if require_saved and not component.IsVirtual and not Path(name).is_file():
+                missing.add(Path(name))
+        if missing:
+            example = sorted(missing, key=str)[0]
+            raise SolidWorksExportError(
+                f"SolidWorks не сохранил файлы компонентов импортированной сборки ({len(missing)}). "
+                f"Например: {example.name}. Экспорт отменён."
+            )
+    except SolidWorksExportError:
+        raise
+    except Exception as exc:
+        raise SolidWorksExportError("Не удалось проверить пути компонентов импортированной сборки SolidWorks.") from exc
 
 
 def _write_compatible_step(source: Path, destination: Path) -> None:

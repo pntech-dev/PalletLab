@@ -3,6 +3,7 @@ import { editorChanges, editorProjectState } from "./editorDiagnostics";
 import { canUndoViewportSelection } from "./viewportSelection";
 import { formatSupportDistances } from "./distanceFormatting";
 import { COMMANDS, formatShortcut, normalizeShortcuts, shortcutFromEvent, type CommandId } from "./shortcuts";
+import updateCloseIcon from "./assets/update-close.svg";
 import {
     lazy,
     Suspense,
@@ -6246,21 +6247,21 @@ export function App() {
                 {updateModalVisible ? (
                     <div className="modal-backdrop">
                         <section
-                            className="modal progress-modal"
+                            className="modal progress-modal update-modal"
                             role="dialog"
                             aria-modal="true"
                             aria-labelledby="update-title"
                             aria-live="polite"
                         >
                             <header className="progress-modal-header">
-                                <h2 id="update-title">Обновление PalletLab</h2>
+                                <h2 id="update-title">Обновление Pallet Lab</h2>
                                 <Button
                                     variant="ghost"
                                     aria-label="Закрыть"
                                     disabled={update.state === "installing"}
                                     onClick={() => void closeUpdateModal()}
                                 >
-                                    <X size={16} aria-hidden="true" />
+                                    <img src={updateCloseIcon} alt="" width={16} height={16} />
                                 </Button>
                             </header>
                             {update.state === "checking" ? (
@@ -6375,7 +6376,21 @@ export function App() {
                                             : "Установить"}
                                     </button>
                                 ) : null}
+                                {update.state === "downloading" || update.state === "checking" ? (
+                                    <Button disabled>Обновить Pallet Lab</Button>
+                                ) : null}
                             </footer>
+                            <Button variant="tertiary" className="update-whats-new" onClick={() => {
+                                const url = "https://github.com/pntech-dev/PalletLab";
+                                const api = window.pywebview?.api;
+                                if (api?.open_contact) {
+                                    void api.open_contact("repository", url).then(result => {
+                                        if (!result.ok) toast("error", "Не удалось открыть репозиторий", result.error);
+                                    }).catch(() => toast("error", "Не удалось открыть репозиторий"));
+                                } else {
+                                    window.open(url, "_blank", "noopener,noreferrer");
+                                }
+                            }}>Что нового?</Button>
                         </section>
                     </div>
                 ) : null}

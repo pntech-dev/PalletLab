@@ -10,6 +10,8 @@ test_scripts/.step_cache/
 htmlcov/
 build/
 dist/
+output/
+tmp/
 installer/*.exe
 frontend/dist/
 tools/SolidWorksDrawingHelper/bin/

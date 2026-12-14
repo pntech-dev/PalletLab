@@ -9,10 +9,11 @@ import zipfile
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QProgressBar, QVBoxLayout
+from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QProgressBar, QVBoxLayout, QWidget
 
 from palletlab.update_service import Release, download_verified, fetch_newer_release
 from palletlab.version import __version__
+from palletlab.ui.update_style import UPDATE_DIALOG_STYLE, UpdateDialogBase, close_button, open_repository
 
 
 class CheckWorker(QThread):
@@ -44,40 +45,78 @@ class DownloadWorker(QThread):
             self.failed.emit(str(exc))
 
 
-class UpdateDialog(QDialog):
+class UpdateDialog(UpdateDialogBase):
     def __init__(self, release: Release, parent=None) -> None:
         super().__init__(parent)
         self.release = release
-        self.setWindowTitle("Доступно обновление")
-        self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
-        self.setMinimumWidth(460)
-        self.label = QLabel(f"Доступна версия {release.version}.\n\nУстановить её сейчас?")
+        self.setObjectName("updateDialog")
+        self.setWindowTitle("Обновление Pallet Lab")
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedWidth(512)
+        self.setStyleSheet(UPDATE_DIALOG_STYLE)
+        title = QLabel("Обновление Pallet Lab")
+        title.setObjectName("updateTitle")
+        self.close_icon = close_button()
+        self.close_icon.clicked.connect(self.reject)
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        header.addWidget(self.close_icon)
+        self.label = QLabel(f"Доступна версия {release.version}.")
         self.label.setWordWrap(True)
+        self.percent = QLabel("")
+        self.percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        status = QHBoxLayout()
+        status.addWidget(self.label, 1)
+        status.addWidget(self.percent)
         self.progress = QProgressBar()
-        self.progress.setTextVisible(True)
+        self.progress.setTextVisible(False)
+        self.progress.setAccessibleName("Загрузка обновления")
         self.progress.hide()
-        self.install, self.later = QPushButton("Скачать и установить"), QPushButton("Позже")
+        self.install, self.later = QPushButton("Скачать"), QPushButton("Позже")
+        self.later.setObjectName("secondary")
         self.install.clicked.connect(self._download)
         self.later.clicked.connect(self.reject)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.label)
-        layout.addWidget(self.progress)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QWidget(self)
+        card.setObjectName("updateCard")
+        outer.addWidget(card)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(24)
+        layout.addLayout(header)
+        content = QVBoxLayout()
+        content.setSpacing(8)
+        content.addLayout(status)
+        content.addWidget(self.progress)
+        layout.addLayout(content)
         buttons = QHBoxLayout()
-        buttons.addStretch()
-        buttons.addWidget(self.later)
-        buttons.addWidget(self.install)
+        buttons.setSpacing(8)
+        buttons.addWidget(self.later, 1)
+        buttons.addWidget(self.install, 1)
         layout.addLayout(buttons)
+        repository = QPushButton("Что нового?")
+        repository.setObjectName("repository")
+        repository.clicked.connect(open_repository)
+        layout.addWidget(repository)
 
     def _download(self) -> None:
         self.install.setEnabled(False)
         self.later.setEnabled(False)
+        self.close_icon.setEnabled(False)
         self.progress.show()
+        self.percent.setText("0%")
         self.label.setText("Скачивание обновления…")
         self.worker = DownloadWorker(self.release)
-        self.worker.progress.connect(self.progress.setValue)
+        self.worker.progress.connect(self._progress)
         self.worker.done.connect(self._launch_updater)
         self.worker.failed.connect(self._failed)
         self.worker.start()
+
+    def _progress(self, value: int) -> None:
+        self.progress.setValue(value)
+        self.percent.setText(f"{value}%")
 
     def _launch_updater(self, package: Path) -> None:
         executable = Path(sys.executable)
@@ -100,6 +139,18 @@ class UpdateDialog(QDialog):
         self.label.setWordWrap(True)
         self.install.setEnabled(True)
         self.later.setEnabled(True)
+        self.close_icon.setEnabled(True)
+
+    def reject(self) -> None:
+        if hasattr(self, "worker") and self.worker.isRunning():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if hasattr(self, "worker") and self.worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 def check_for_updates(parent) -> CheckWorker | None:
