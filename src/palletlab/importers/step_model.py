@@ -366,8 +366,7 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
         progress(10, "Подготавливаем геометрию…")
     if diagnostics:
         diagnostics("step-read-complete")
-    # This is the same scale-sensitive tessellation recipe proven in
-    # test_scripts/step_support_detector.py.
+    # Select tessellation tolerances according to model and file size.
     deflection, angular_deflection = _tessellation_parameters(
         _shape_diagonal(shape), source_path.stat().st_size,
     )

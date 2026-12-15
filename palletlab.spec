@@ -15,6 +15,14 @@ HELPER_DIR = Path("build/SolidWorksDrawingHelper")
 if not (HELPER_DIR / "SolidWorksDrawingHelper.exe").is_file():
     raise SystemExit("Build SolidWorksDrawingHelper before packaging; see docs/migration/CAD_ACCEPTANCE.md")
 
+# Portable debug symbols are build artifacts and are not needed to run the
+# helper. Filter them even when a developer reuses a previous publish folder.
+HELPER_FILES = [
+    (str(path), str(Path("tools/SolidWorksDrawingHelper") / path.relative_to(HELPER_DIR).parent))
+    for path in HELPER_DIR.rglob("*")
+    if path.is_file() and path.suffix.casefold() != ".pdb"
+]
+
 # The web host imports pywebview lazily so that command and bridge tests can
 # run without creating a desktop window.  PyInstaller cannot see that import
 # through the entry point and therefore needs the Windows backend explicitly.
@@ -30,8 +38,7 @@ HIDDEN_IMPORTS = [
     "Python.Runtime",
 ]
 
-# The legacy PyQt/PyVista client remains in the repository while migration is
-# in progress, but the released executable starts the React/pywebview client.
+# Qt is used by the separately packaged updater, not by the web desktop app.
 EXCLUDES = [
     "IPython",
     "PIL.ImageQt",
@@ -43,7 +50,9 @@ EXCLUDES = [
     "mypyc",
     "mypy_extensions",
     "PyQt5",
+    # Avoid bundling the retired viewport or its Qt wrapper from old environments.
     "pyvistaqt",
+    "qtpy",
 ]
 
 a = Analysis(
@@ -54,8 +63,7 @@ a = Analysis(
         ("VERSION", "."),
         ("icon.ico", "."),
         ("frontend/dist", "frontend/dist"),
-        (str(HELPER_DIR), "tools/SolidWorksDrawingHelper"),
-    ],
+    ] + HELPER_FILES,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     runtime_hooks=[],

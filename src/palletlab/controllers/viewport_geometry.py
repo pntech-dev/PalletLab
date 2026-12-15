@@ -77,9 +77,8 @@ def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...],
         # above the pallet then overlap perfectly and only the top actor can
         # be picked.  Put each layer on its own outer guide line while keeping
         # it aligned with the exact gap it represents.
-        # ``PalletView`` gives a plus a hitbox of ``size * 2.4``.  The guide
-        # spacing must exceed that hitbox, otherwise a click on a third-layer
-        # marker can be intercepted by the same gap in the first layer.
+        # Keep guide spacing wider than the marker hitboxes so markers from
+        # different layers remain independently selectable.
         guide_offset = max(64.0, size * 2.6) * layer_number.get(layer_id, 1)
         center = ((position, _display_y(result, result.pallet_width + guide_offset), result.pallet_height + 5)
                   if slot.axis == "length"

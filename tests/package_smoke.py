@@ -27,7 +27,12 @@ def main() -> int:
     }
     with zipfile.ZipFile(update) as archive:
         names = set(archive.namelist())
-        missing = (required | {"PalletLabUpdater/PalletLabUpdater.exe"}) - names
+        if any(name.lower().endswith(".pdb") for name in names):
+            raise RuntimeError("The update archive contains debug symbol files")
+        missing = (required | {
+            "PalletLabUpdater/PalletLabUpdater.exe",
+            "PalletLabUpdater/_internal/palletlab/ui/assets/update-close.svg",
+        }) - names
         if missing or archive.testzip():
             raise RuntimeError(f"Invalid update archive; missing: {sorted(missing)}")
         if "PalletLab/.palletlab-installed" in names:
@@ -38,6 +43,8 @@ def main() -> int:
         root = Path(temporary)
         with zipfile.ZipFile(portable) as archive:
             names = set(archive.namelist())
+            if any(name.lower().endswith(".pdb") for name in names):
+                raise RuntimeError("The portable archive contains debug symbol files")
             missing = required - names
             if missing or "PalletLab/.palletlab-installed" in names or archive.testzip():
                 raise RuntimeError(f"Invalid portable archive; missing: {sorted(missing)}")

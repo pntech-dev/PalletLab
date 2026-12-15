@@ -41,6 +41,20 @@ def test_default_project_matches_the_current_multilayer_starting_point() -> None
     assert response["snapshot"]["project"]["pallet"]["length"]["round_pallet_size"] is True
 
 
+def test_web_dimensions_are_cumulative_and_end_at_pallet_bounds() -> None:
+    service = ApplicationService()
+    pallet = service.calculate(service.default_project())["snapshot"]["pallet"]
+    for axis, coordinate in (("length", 0), ("width", 1)):
+        dimensions = [item for item in pallet["dimensions"] if item["axis"] == axis and item["editable"]]
+        assert dimensions
+        values = [item["value"] for item in dimensions]
+        assert values == sorted(values)
+        assert values[-1] == pytest.approx(pallet["size"][axis])
+        for item in dimensions:
+            assert item["start"][coordinate] == pytest.approx(0)
+            assert abs(item["end"][coordinate] - item["start"][coordinate]) == pytest.approx(item["value"])
+
+
 def test_delete_beams_uses_rendered_layer_indices_and_returns_updated_snapshot() -> None:
     service = ApplicationService()
     calculated = service.calculate(service.default_project())

@@ -112,8 +112,7 @@ python src\web_main.py
 ```
 
 Если PowerShell не разрешает активацию, запускайте `.\.venv\Scripts\python.exe` вместо `python`.
-Для сборки интерфейса также требуется Node.js. Старый Qt-интерфейс пока
-сохраняется и запускается через `python src\main.py`.
+Для сборки интерфейса также требуется Node.js.
 
 ## Тесты
 
@@ -134,14 +133,12 @@ Push в `dev` запускает только тесты. После слиян�
 
 ```text
 src/
-  web_main.py                     # точка входа нового интерфейса
-  main.py                         # временно сохранённый Qt-интерфейс
+  web_main.py                     # точка входа приложения
   palletlab/core/                 # расчёт, модели, сохранение, валидация
   palletlab/controllers/          # действия редактора и геометрия viewport
   palletlab/importers/            # импорт и обработка STEP-моделей
   palletlab/exporters/            # SolidWorks и КОМПАС-3D
-  palletlab/ui/                   # интерфейс PyQt5 и обновления
-  palletlab/visualization/        # PyVista + pyvistaqt viewport
+  palletlab/ui/                   # общие элементы отдельного обновлятора
   updater_main.py                 # отдельный процесс установки обновления
 tests/                            # pytest
 installer/                        # скрипт Inno Setup

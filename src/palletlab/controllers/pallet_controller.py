@@ -43,10 +43,9 @@ class PalletController:
         on_calculated: Callable[[PalletResult], None],
         on_error: Callable[[CalculationError, bool], None],
         on_stale_changed: Callable[[bool], None],
+        timer,
         input_provider: Callable[[], tuple[DirectionInput, DirectionInput, LayerDirection]] | None = None,
         on_project_loaded: Callable[[ProjectState], None] | None = None,
-        parent=None,
-        timer=None,
     ) -> None:
         self.state = state
         self.view = view
@@ -59,10 +58,6 @@ class PalletController:
         # already queued timeout harmless after a newer edit or project load.
         self._rebuild_revision = 0
         self._scheduled_revision: int | None = None
-        if timer is None:
-            from PyQt5.QtCore import QTimer
-
-            timer = QTimer(parent)
         self._rebuild_timer = timer
         self._rebuild_timer.setSingleShot(True)
         self._rebuild_timer.setInterval(300)
