@@ -1,129 +1,187 @@
 # PalletLab
 
-PalletLab — Windows-приложение для проектирования многослойных деревянных поддонов под оборудование. Оно рассчитывает размещение брусьев, показывает результат в 3D, умеет строить поддон по STEP-модели установки и экспортирует его в CAD.
+**English** | [Русский](README.ru.md)
 
-## Что изменилось в 0.4.0-beta
+**Design wooden pallets for equipment, from calculation to CAD documentation.**
 
-- Добавлен инструмент **«Изменить сечение»**: выбор одного или нескольких брусьев в 3D-виде, стандартное или собственное сечение, проверка геометрии, выравнивание слоёв, корректные размеры и сохранение в проекте.
-- Добавлена многослойная конструкция: добавление, удаление и перестановка слоёв, автоматическое чередование направлений и синхронизация общих габаритов параллельных слоёв.
-- Добавлена история изменений: `Ctrl+Z` отменяет последнее подтверждённое действие, а `Ctrl+U` повторяет его; хранится до 50 шагов редактирования.
-- Добавлено автосохранение: раз в минуту создаются до трёх снимков проекта в локальной папке Windows; после ручного сохранения старые снимки очищаются и начинается новая цепочка восстановления для этого проекта.
-- Оптимизированы импорт STEP-моделей, 3D-визуализация и пересчёт поддона; устранены ошибки редактирования, восстановления проектов и безопасного сохранения файлов.
+[![Latest release](https://img.shields.io/github/v/release/pntech-dev/PalletLab?include_prereleases&label=release)](https://github.com/pntech-dev/PalletLab/releases)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D4)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Frontend](https://img.shields.io/badge/React-TypeScript-149ECA?logo=react&logoColor=white)
 
-### Небольшие исправления
+PalletLab is a Windows application for calculating multilayer wooden pallets, editing them in 3D, and creating models and drawings in SolidWorks or KOMPAS-3D. Design a pallet manually or build it around the supports of an imported equipment model.
 
-- При построении поддона по STEP-модели нижний слой теперь ориентируется поперёк более длинной стороны. Это оставляет проезд для погрузчика при захвате поддона с длинной стороны.
-- Светлый оттенок древесины теперь является начальным оформлением 3D-вида и не меняется после сброса примера.
-- Цвет брусьев в 3D-виде теперь зависит от выбранного материала: сосна сохраняет исходный светлый оттенок, а ель отображается немного темнее.
-- После сброса примера 3D-вид автоматически вписывает поддон в кадр.
+![PalletLab workspace with a 3D pallet and layer editor](frontend/src/assets/screenshots/workspace.jpg)
 
-> Версия `0.4.0-beta` является предварительной. Перед применением результата проверьте размеры, расположение опор и конструктивные ограничения поддона.
+> The application interface is currently available in Russian. The `0.5.0-beta` features described below are being prepared for release; see [Releases](https://github.com/pntech-dev/PalletLab/releases) for available downloads.
 
-## Возможности
+## Contents
 
-- Ручной расчёт размеров и расположения брусьев по длине и ширине с контролем зазоров и геометрии.
-- Построение поддона по STEP-модели оборудования и автоматически определённым опорам.
-- Стандартные и пользовательские сечения бруса в формате **высота × ширина**, включая замену сечения одного или нескольких уже построенных брусьев.
-- Округление габаритов: до 50 мм, вверх до кратного 5 мм или без округления.
-- Интерактивная 3D-визуализация: изометрия, виды сверху/спереди/сбоку, вписать модель, размерные линии и скрытие/показ импортированной установки.
-- Добавление внутренних брусьев через точки `+` с предпросмотром, удаление выбранных внутренних брусьев и редактирование расстояний.
-- Сохранение и открытие проектов в формате `.palletlab.json`.
-- Экспорт деталей и сборки в **SolidWorks** (`.SLDPRT`, `.SLDASM`) и **КОМПАС-3D** (`.m3d`, `.a3d`).
-- Выбор папки экспорта: для каждого поддона создаётся отдельная подпапка с деталями и сборкой.
-- Проверка обновлений установленной версии и установка с проверкой SHA-256.
+- [What's new in 0.5.0-beta](#whats-new-in-050-beta)
+- [Features](#features)
+- [Installation and updates](#installation-and-updates)
+- [Getting started](#getting-started)
+- [CAD import and export](#cad-import-and-export)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Development](#development)
 
-## Построение по 3D-модели
+## What's new in 0.5.0-beta
 
-1. Нажмите **«Построить по модели»** и выберите файл `.step` или `.stp`.
-2. Дождитесь окончания загрузки. Во время импорта отображается модальное окно с прогрессом.
-3. Нажмите на плоскую нижнюю грань любой опоры установки. Грань под курсором подсвечивается.
-4. PalletLab найдёт опоры в той же плоскости, построит поддон и покажет найденные опорные грани.
-5. При необходимости измените сечение бруса, отступы или правила округления — поддон будет перестроен по тем же опорам.
-6. Нажмите **«Перестроить по модели»**, чтобы убрать только поддон и выбрать другую опорную грань. Импортированная модель останется в сцене.
+Compared with `0.4.1-beta`:
 
-Поля **«Габарит → первая опора»** и **«Последняя опора → габарит»** используются только при ручном расчёте. Для STEP-модели они скрыты, поскольку расстояния определяются по габаритам и опорам импортированной установки.
+- **Redesigned workspace:** a React, TypeScript and Three.js interface hosted in a pywebview desktop application, with updated settings and dialogs.
+- **More editing tools:** reorder, duplicate, hide and lock layers; create beam arrays; edit beam sections and distances in 3D; use undo, redo and configurable shortcuts.
+- **Native CAD import:** open SolidWorks and KOMPAS-3D parts and assemblies directly, reuse cached geometry and build a pallet from a selected support. STEP import remains available.
+- **CAD export and drawings:** choose which parts, assemblies and drawings to create, and configure specifications and technical requirements. Cross-CAD equipment transfer uses a temporary STEP file.
+- **Application experience:** a startup screen, guided help, storage and logging settings, improved notifications, an installer and SHA-256-verified updates.
+- **Project cleanup:** the legacy desktop interface and its unused files have been removed while the calculation core and CAD integrations remain in use.
 
-Поддерживаются плоские опорные грани. Они могут находиться не в глобальной плоскости XY: выбранная нижняя грань определяет ориентацию поддона. Если поддон не построен, выберите другую нижнюю грань опоры или проверьте модель на пересекающиеся и неплоские элементы.
+## Features
 
-### Кэш STEP-моделей
+### Calculation and editing
 
-После первого успешного импорта PalletLab сохраняет подготовленную сетку и сведения о гранях в локальном кэше Windows:
+- Calculate pallet dimensions and beam placement using support positions, margins, layer direction and rounding rules.
+- Choose standard or custom beam sections, specified as **height × width**, and change the section of selected beams.
+- Add, remove and arrange beams in arrays, including extra beams placed beneath selected equipment supports.
+- Add, duplicate, reorder, hide and lock layers.
+- Undo and redo changes, and save or open `.palletlab.json` projects.
 
-```text
-%LOCALAPPDATA%\PalletLab\step_cache
-```
+<details>
+<summary>View layer editing and beam placement</summary>
 
-При повторной загрузке неизменённого файла используется кэш. Он безопасно пересоздаётся при изменении исходной STEP-модели или формата кэша; удалить эту папку можно, если требуется принудительно очистить кэш.
+![Pallet layer editor](frontend/src/assets/screenshots/layers.jpg)
+![Adding a beam with a 3D preview](frontend/src/assets/screenshots/beam-editing.jpg)
 
-## Ручной расчёт и редактирование
+</details>
 
-1. Укажите сечение бруса, расстояния между центрами опор, расстояния от габарита до крайних опор и внешние отступы.
-2. Выберите направление верхнего слоя и правило округления.
-3. Результат пересчитывается автоматически после изменения параметров.
-4. При необходимости используйте инструменты 3D-вида для добавления бруса, удаления внутренних брусьев, изменения расстояния или замены сечения выбранных брусьев. При смене высоты бруса нижнего слоя верхний слой автоматически поднимается до его верхней грани.
-5. Нажмите «Сохранить», чтобы записать проект в `.palletlab.json`, или «Открыть», чтобы восстановить его.
+### 3D and model-based design
 
-## Установка
+- Inspect the pallet and equipment in an interactive 3D view with camera presets, fit-to-view, dimensions and visibility controls.
+- Build a pallet from a selected flat support face, including an inclined face, and adjust the resulting design.
+- Select another support face without choosing the file again.
+- Reuse locally cached geometry when the source model is unchanged; source files are checked before the cache is reused.
 
-Для обычного использования скачайте `PalletLab-Setup-<версия>.exe` на странице [Releases](https://github.com/pntech-dev/PalletLab/releases) и запустите установщик. Он добавляет программу в меню «Пуск»; после установки обновления будут предлагаться автоматически.
+![Equipment model positioned on a pallet](frontend/src/assets/screenshots/equipment-model.jpg)
 
-`PalletLab-<версия>-Portable.zip` — переносимый вариант без установки. В нём встроенное обновление не используется: новую версию нужно скачать вручную.
+### CAD and documentation
 
-Для CAD-экспорта на компьютере должна быть установлена соответствующая система — SolidWorks или КОМПАС-3D — с доступным COM API.
+- Create pallet parts and assemblies, packaging assemblies containing the equipment, and drawings in SolidWorks or KOMPAS-3D.
+- Configure export contents, output folders, CAD templates, drawing specifications and technical requirements.
+- Use guided help and tooltips to get started with the editor and model-based design.
 
-## Экспорт
+<details>
+<summary>View the CAD export dialog</summary>
 
-Выберите **«Экспорт в КОМПАС»** или **«Экспорт в SolidWorks»**, затем укажите родительскую папку. Внутри неё будет создан отдельный каталог поддона с файлами деталей и сборки.
+![CAD export options](frontend/src/assets/screenshots/cad-export.jpg)
 
-## Обновления
+</details>
 
-Установленная через Setup программа при запуске проверяет GitHub Releases. Если опубликована более новая версия, появляется окно **«Скачать и установить»**. После загрузки приложение закрывается, встроенный апдейтер заменяет файлы и предлагает открыть новую версию.
+## Installation and updates
 
-Релиз содержит архив `PalletLab-<версия>-update.zip` и файл `PalletLab-<версия>-update.zip.sha256`. Они создаются автоматически в CI.
+1. Open [Releases](https://github.com/pntech-dev/PalletLab/releases) and choose an available version.
+2. Download `PalletLab-Setup-<version>.exe` and run the installer.
+3. Launch PalletLab from the Start menu. The installed application checks for updates and verifies the package checksum before installation.
 
-## Запуск из исходников
+For a portable installation, extract `PalletLab-<version>-Portable.zip` and run the application. Update the portable version manually by downloading a new archive.
 
-Требуются Windows и Python 3.11+.
+PalletLab runs on **Windows**. Direct import of native CAD files and export to a CAD system require the corresponding SolidWorks or KOMPAS-3D installation and its API. Transferring an equipment model between the two systems for a packaging assembly requires both CAD systems.
+
+## Getting started
+
+The current interface labels are in Russian; their original names are included below to help you find the controls.
+
+### Manual design
+
+1. Create a project and set the beam section, support spacing, margins and layer direction.
+2. Review the calculated pallet in 3D. Add layers and beams or change distances and sections as needed.
+3. Save the project and choose the desired models and drawings in the export dialog (**«Экспорт»**).
+
+### Design from an equipment model
+
+1. Select **«Построить по модели»** and choose a STEP file or a supported CAD part or assembly.
+2. Once the model is loaded, select a flat bottom support face. PalletLab identifies supports in the same plane and builds the pallet.
+3. Check the result, adjust the settings or add beams beneath individual supports, then save and export the project.
+
+The cache and logs are stored under `%LOCALAPPDATA%\PalletLab`; storage controls are available in settings. To validate a KOMPAS-3D assembly cache, PalletLab connects to CAD and checks visible components. Save the source documents and fully load their components first.
+
+## CAD import and export
+
+| Source model | Import | Packaging assembly export |
+| --- | --- | --- |
+| STEP `.step`, `.stp` | Read STEP model | To the selected CAD system |
+| SolidWorks `.sldprt`, `.sldasm` | Direct import through SolidWorks | To SolidWorks; via temporary STEP for KOMPAS-3D |
+| KOMPAS-3D `.m3d`, `.a3d` | Direct import through KOMPAS-3D | To KOMPAS-3D; via temporary STEP for SolidWorks |
+
+Choose an output folder and the desired files in the export dialog. Part models are required for the pallet assembly. A packaging assembly and its drawing are available when the pallet was built from an equipment model. When a native KOMPAS-3D model is exported to KOMPAS-3D, the packaging assembly references the original file and its components; keep those files and links accessible when moving the result.
+
+Large or complex models can take considerable time to process. Some models may have incomplete geometry, and large STEP assemblies transferred to SolidWorks can have missing components. Check the resulting assemblies and drawings in CAD; see [known limitations](docs/KNOWN_LIMITATIONS.en.md) for details.
+
+## Keyboard shortcuts
+
+Shortcuts are configurable in settings. Defaults include:
+
+| Action | Keys |
+| --- | --- |
+| Open / save project | `Ctrl+O` / `Ctrl+S` |
+| Save as | `Ctrl+Shift+S` |
+| Import / export | `Ctrl+I` / `Ctrl+E` |
+| Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
+| Add beam / beam array | `A` / `M` |
+| Delete beam / change section | `D` / `C` |
+| Edit distance / add layer | `R` / `L` |
+| Fit model / expand viewport | `Q` / `F` |
+| Isometric / top / front / side view | `1` / `2` / `3` / `4` |
+
+## Development
+
+### Run from source
+
+Requirements: Windows, Python 3.11 and Node.js 22. In PowerShell:
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+
+Push-Location frontend
+npm ci
+npm run build
+Pop-Location
+
 $env:PYTHONPATH = "src"
-python src\main.py
+python src\web_main.py
 ```
 
-Если PowerShell не разрешает активацию, запускайте `.\.venv\Scripts\python.exe` вместо `python`.
+If the PowerShell execution policy prevents activation, run `.\.venv\Scripts\python.exe` directly.
 
-## Тесты
+### Checks
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m pytest -q
+python -m pytest -q
+python -m ruff check src tests
+python -m mypy
+
+Push-Location frontend
+npm run check
+npm test
+npm run build
+Pop-Location
 ```
 
-## Релизы для разработчиков
-
-Версия определяется корневым файлом `VERSION` в формате `MAJOR.MINOR.PATCH` либо `MAJOR.MINOR.PATCH-beta`. Она используется в заголовке приложения, пакете PyInstaller, имени установщика и GitHub Release.
-
-Push в `dev` запускает только тесты. После слияния `dev` в `main` GitHub Actions повторно запускает тесты, собирает приложение и публикует GitHub Release с тегом `v<версия>`. Версия с суффиксом `-beta` публикуется как prerelease, без суффикса — как стабильный релиз.
-
-Перед публикацией увеличьте `VERSION`. Если релиз с этим тегом уже существует, workflow не перезаписывает его.
-
-## Структура проекта
+### Project structure
 
 ```text
-src/
-  main.py                         # точка входа
-  palletlab/core/                 # расчёт, модели, сохранение, валидация
-  palletlab/controllers/          # действия редактора и геометрия viewport
-  palletlab/importers/            # импорт и обработка STEP-моделей
-  palletlab/exporters/            # SolidWorks и КОМПАС-3D
-  palletlab/ui/                   # интерфейс PyQt5 и обновления
-  palletlab/visualization/        # PyVista + pyvistaqt viewport
-  updater_main.py                 # отдельный процесс установки обновления
-tests/                            # pytest
-installer/                        # скрипт Inno Setup
+frontend/                  React, TypeScript and 3D interface
+src/web_main.py            desktop application entry point
+src/palletlab/core/        calculations, data models and project persistence
+src/palletlab/controllers/ editor logic and geometry
+src/palletlab/importers/   model import and cache
+src/palletlab/exporters/   SolidWorks and KOMPAS-3D export
+src/updater_main.py        standalone update process
+tests/                     automated checks
+installer/                 Inno Setup installer
+docs/                      known limitations and testing instructions
 ```
 
-Расчётное ядро не зависит от PyQt5 и PyVista: оно формирует модель поддона, которую используют редактор, экспортёры и тесты.
+The version is defined in [`VERSION`](VERSION). Pushes to `dev` run automated checks; the workflow on `main` builds the distribution and creates a GitHub Release if the version tag has not already been released. The `-beta` suffix marks a prerelease. See the [testing guide](docs/TESTING.en.md) and [CAD checks](docs/CAD_CHECKS.en.md).

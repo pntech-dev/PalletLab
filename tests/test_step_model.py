@@ -15,6 +15,7 @@ from palletlab.importers.step_model import (
     load_cached_step_model,
     pallet_inputs_from_supports,
 )
+from palletlab.core.calculator import calculate_direction
 
 
 def _model(*faces: StepFace) -> ImportedStepModel:
@@ -119,14 +120,45 @@ def test_automatic_model_offsets_position_supports_from_mesh_bounds():
     assert length.support_positions == (220, 1000)
 
 
+def test_model_placement_anchors_supports_to_pallet_beam_centres():
+    supports = (
+        StepFace(0, np.array((120.4, 80.2, 0), dtype=float), np.array((0, 0, -1), dtype=float)),
+        StepFace(1, np.array((900.4, 80.2, 0), dtype=float), np.array((0, 0, -1), dtype=float)),
+    )
+    model = _model(*supports)
+
+    length, width, matrix = pallet_inputs_from_supports(
+        model, supports,
+        length_beam_height=70, length_beam_width=50,
+        width_beam_height=70, width_beam_width=50,
+        length_margin_start=100, length_margin_end=100,
+        width_margin_start=100, width_margin_end=100,
+        round_pallet_size=False, rounding_step=5,
+        reference_support_index=0, pallet_height=210,
+        return_placement_matrix=True,
+    )
+    transformed = np.array((120.4, 80.2, 0, 1)) @ matrix.T
+
+    assert np.allclose(transformed, (calculate_direction(length).support_positions[0],
+                                    calculate_direction(width).support_positions[0], 210, 1))
+
+
 def test_close_support_candidates_keep_the_beam_with_more_supported_feet():
     # Two feet at X=100 compete with five feet at X=130 for a 50 mm beam.
     assert _coalesced_beam_positions([100, 100, 130, 130, 130, 130, 130], 0.01, 50) == (130,)
 
 
-def test_equal_close_candidates_keep_the_one_farther_from_the_previous_beam():
-    # The right candidate wins the documented deterministic tie-break.
-    assert _coalesced_beam_positions([100, 100, 130, 130], 0.01, 50) == (130,)
+def test_equal_close_candidates_use_a_deterministic_tie_break():
+    assert _coalesced_beam_positions([100, 100, 130, 130], 0.01, 50) == (100,)
+
+
+def test_support_selection_maximizes_coverage_globally_and_keeps_actual_centres():
+    assert _coalesced_beam_positions([0.2, 40.2, 80.2], 0.01, 50) == (0.2, 80.2)
+
+
+def test_support_selection_uses_face_extent_and_balances_ties():
+    assert _coalesced_beam_positions([0, 40, 100], 0.01, 50,
+                                     [(-5, 5), (20, 60), (95, 105)]) == (0, 100)
 
 
 def test_non_conflicting_candidates_remain_separate_beams():

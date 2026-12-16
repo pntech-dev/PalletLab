@@ -28,3 +28,18 @@ def test_protocol_rejects_a_message_from_another_version():
 
     assert messages == []
     assert tail == ""
+
+
+def test_protocol_preserves_worker_performance_metrics():
+    messages, tail = consume_messages("", encode_message("metrics", trace={"points": [{"stage": "worker-start"}]}))
+
+    assert messages == [{"kind": "metrics", "trace": {"points": [{"stage": "worker-start"}]}}]
+    assert tail == ""
+
+
+def test_protocol_validates_face_stage_progress():
+    messages, tail = consume_messages("", encode_message("stage", name="faces", progress=42))
+    assert messages == [{"kind": "stage", "name": "faces", "progress": 42}]
+    assert tail == ""
+    messages, _ = consume_messages("", encode_message("stage", name="faces", progress="unknown"))
+    assert messages == []

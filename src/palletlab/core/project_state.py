@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 from typing import Literal
+from collections.abc import Sequence
 
 from .models import BeamKey, BeamSection, DirectionInput, InsertionSlot, LayerBeamKey, LayerInput, ManualBeamInput, PalletAxis, PalletResult
 from .materials import DEFAULT_MATERIAL_ID
@@ -16,6 +17,23 @@ from .materials import DEFAULT_MATERIAL_ID
 
 CameraMode = Literal["isometric", "top", "front", "side"]
 ToolMode = Literal["none", "insertion", "deletion", "distance_editing", "section_editing"]
+
+
+def beam_layer_ids(layers: Sequence[LayerInput], manual_beams: Sequence[ManualBeamInput]) -> dict[str, str]:
+    """Map persistent beam identities to the layer they physically occupy."""
+    ids = [layer.layer_id for layer in layers]
+    result = {layer_id: layer_id for layer_id in ids}
+    for beam in manual_beams:
+        if beam.physical_layer_id in ids:
+            result[beam.beam_id] = beam.physical_layer_id
+            continue
+        support_layer = result.get(beam.first_support[0])
+        if support_layer is None:
+            continue
+        index = ids.index(support_layer) + (1 if beam.first_face == "top" else -1)
+        if 0 <= index < len(ids):
+            result[beam.beam_id] = ids[index]
+    return result
 
 
 @dataclass
@@ -27,6 +45,9 @@ class ProjectState:
     upper_layer: Literal["length", "width"] = "width"
     rounding_step: Literal[0, 5, 50] = 50
     material_id: str = DEFAULT_MATERIAL_ID
+    pallet_margins: tuple[float, float, float, float] | None = None
+    pallet_margin_links: tuple[bool, bool] | None = None
+    step_model: dict[str, object] | None = None
     result: PalletResult | None = None
 
     active_tool: ToolMode = "none"
@@ -52,6 +73,9 @@ class ProjectState:
     camera: CameraMode = "isometric"
     show_length_dimensions: bool = True
     show_width_dimensions: bool = True
+    show_grid: bool = True
+    hidden_layer_ids: list[str] = field(default_factory=list)
+    locked_layer_ids: list[str] = field(default_factory=list)
 
     def input_for(self, axis: PalletAxis) -> DirectionInput | None:
         """Return the editable input associated with an axis."""
@@ -71,6 +95,8 @@ class ProjectState:
         self.layer_sections = {
             key: section for key, section in self.layer_sections.items() if key[0] in layer_ids
         }
+        self.hidden_layer_ids = [layer_id for layer_id in self.hidden_layer_ids if layer_id in layer_ids]
+        self.locked_layer_ids = [layer_id for layer_id in self.locked_layer_ids if layer_id in layer_ids]
 
 
 @dataclass

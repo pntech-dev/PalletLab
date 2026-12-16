@@ -49,11 +49,19 @@ class LayerInput:
     layer_id: str
     axis: PalletAxis
     direction: DirectionInput
+    align_top: bool = False
+    copy_source_number: int | None = None
+    copy_number: int | None = None
 
 
 @dataclass(frozen=True)
 class ManualBeamInput:
-    """A beam bridged between the outer edges of two selected pallet beams."""
+    """A beam bridged between two selected pallet beams.
+
+    ``start_point`` is optional for projects created by the desktop workflow.
+    The web viewport supplies it so a manually placed beam starts at the
+    actual first click instead of the outer edge of the support.
+    """
 
     beam_id: str
     first_support: LayerBeamKey
@@ -64,6 +72,11 @@ class ManualBeamInput:
     reference_face: str | None = None
     first_face: Literal["top", "bottom"] = "top"
     second_face: Literal["top", "bottom"] = "top"
+    start_point: tuple[float, float, float] | None = None
+    second_reference_support: LayerBeamKey | None = None
+    second_reference_face: str | None = None
+    physical_layer_id: str | None = None
+    layer_offset: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -97,6 +110,7 @@ class LayerDefinition:
     direction: DirectionResult
     # An empty tuple means that every beam uses the section from ``direction``.
     sections: tuple[BeamSection, ...] = ()
+    align_top: bool = False
 
 
 @dataclass(frozen=True)

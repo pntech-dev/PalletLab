@@ -15,7 +15,10 @@ from .materials import MATERIALS, DEFAULT_MATERIAL_ID
 from .project_state import ProjectState
 
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
+HISTORY_LIMIT = 50
+
+ProjectHistoryData = dict[str, list[dict[str, Any]]]
 
 
 class ProjectPersistenceError(ValueError):
@@ -86,7 +89,10 @@ def _direction_from_dict(raw: object, name: str) -> DirectionInput:
 
 
 def _layer_to_dict(layer: LayerInput) -> dict[str, Any]:
-    return {"id": layer.layer_id, "axis": layer.axis, "direction": _direction_to_dict(layer.direction)}
+    return {"id": layer.layer_id, "axis": layer.axis, "direction": _direction_to_dict(layer.direction),
+            **({"align_top": True} if layer.align_top else {}),
+            **({"copy_source_number": layer.copy_source_number, "copy_number": layer.copy_number}
+               if layer.copy_source_number is not None else {})}
 
 
 def _layer_from_dict(raw: object) -> LayerInput:
@@ -96,7 +102,16 @@ def _layer_from_dict(raw: object) -> LayerInput:
     if not layer_id:
         raise ProjectPersistenceError("Идентификатор слоя не может быть пустым.")
     axis: PalletAxis = "length" if raw["axis"] == "length" else "width"
-    return LayerInput(layer_id, axis, _direction_from_dict(raw.get("direction"), f"слой «{layer_id}»"))
+    align_top = raw.get("align_top", False)
+    if type(align_top) is not bool:
+        raise ProjectPersistenceError("Выравнивание слоя должно быть логическим значением.")
+    copy_source_number, copy_number = raw.get("copy_source_number"), raw.get("copy_number")
+    if ((copy_source_number is not None or copy_number is not None)
+            and (type(copy_source_number) is not int or copy_source_number < 1
+                 or type(copy_number) is not int or copy_number < 1)):
+        raise ProjectPersistenceError("Номер копии слоя указан некорректно.")
+    return LayerInput(layer_id, axis, _direction_from_dict(raw.get("direction"), f"слой «{layer_id}»"),
+                      align_top, copy_source_number, copy_number)
 
 
 def _legacy_layers(length: DirectionInput, width: DirectionInput, upper_layer: str) -> list[LayerInput]:
@@ -115,12 +130,15 @@ def project_to_dict(state: ProjectState) -> dict[str, Any]:
     layers = state.layers or _legacy_layers(state.length_input, state.width_input, state.upper_layer)
     return {
         "format_version": FORMAT_VERSION,
+        **({"step_model": state.step_model} if state.step_model is not None else {}),
         "pallet": {
             "length": _direction_to_dict(state.length_input),
             "width": _direction_to_dict(state.width_input),
             "upper_layer": state.upper_layer,
             "rounding_step": state.rounding_step,
             "material_id": state.material_id,
+            **({"pallet_margins": list(state.pallet_margins)} if state.pallet_margins is not None else {}),
+            **({"pallet_margin_links": list(state.pallet_margin_links)} if state.pallet_margin_links is not None else {}),
             "beam_sections": [
                 {"axis": axis, "index": index, "height": section.height, "width": section.width}
                 for (axis, index), section in sorted(state.beam_sections.items())
@@ -136,7 +154,12 @@ def project_to_dict(state: ProjectState) -> dict[str, Any]:
                  "distance": beam.distance, "height": beam.section.height, "width": beam.section.width,
                  "reference": list(beam.reference_support) if beam.reference_support else None,
                  "reference_face": beam.reference_face,
-                 "first_face": beam.first_face, "second_face": beam.second_face}
+                 **({"second_reference": list(beam.second_reference_support), "second_reference_face": beam.second_reference_face}
+                    if beam.second_reference_support is not None else {}),
+                 "first_face": beam.first_face, "second_face": beam.second_face,
+                 "start_point": list(beam.start_point) if beam.start_point else None,
+                 **({"physical_layer_id": beam.physical_layer_id, "layer_offset": beam.layer_offset}
+                    if beam.physical_layer_id is not None else {})}
                 for beam in state.manual_beams
             ],
         },
@@ -144,17 +167,66 @@ def project_to_dict(state: ProjectState) -> dict[str, Any]:
             "camera": state.camera,
             "show_length_dimensions": state.show_length_dimensions,
             "show_width_dimensions": state.show_width_dimensions,
+            "show_grid": state.show_grid,
+            "hidden_layer_ids": state.hidden_layer_ids,
+            "locked_layer_ids": state.locked_layer_ids,
         },
     }
 
 
 def project_from_dict(raw: object) -> ProjectState:
     """Read a stable project configuration, never restoring transient UI state."""
-    if not isinstance(raw, dict) or raw.get("format_version") not in (1, 2, FORMAT_VERSION):
+    if not isinstance(raw, dict) or raw.get("format_version") not in (1, 2, 3, FORMAT_VERSION):
         raise ProjectPersistenceError("Неподдерживаемый формат файла проекта.")
     pallet, view = raw.get("pallet"), raw.get("view")
     if not isinstance(pallet, dict) or not isinstance(view, dict):
         raise ProjectPersistenceError("В файле отсутствуют разделы поддона или вида.")
+    step_model = raw.get("step_model")
+    if step_model is not None:
+        if not isinstance(step_model, dict):
+            raise ProjectPersistenceError("Данные STEP-модели должны быть объектом.")
+        source, transform, starts = step_model.get("source"), step_model.get("transform"), step_model.get("starts")
+        placement_matrix = step_model.get("placement_matrix")
+        if (not isinstance(source, str) or not source.strip()
+                or not isinstance(transform, list) or len(transform) != 16
+                or not isinstance(starts, list) or len(starts) != 2
+                or any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                       for value in (*transform, *starts))):
+            raise ProjectPersistenceError("Данные STEP-модели содержат некорректные параметры.")
+        step_model = {"source": source, "transform": list(transform), "starts": list(starts)}
+        bearing_height = raw["step_model"].get("bearing_height")
+        if bearing_height is not None:
+            if isinstance(bearing_height, bool) or not isinstance(bearing_height, (int, float)) or not math.isfinite(bearing_height) or bearing_height < 0:
+                raise ProjectPersistenceError("Высота опоры STEP-модели указана некорректно.")
+            step_model["bearing_height"] = float(bearing_height)
+        if placement_matrix is not None:
+            if (not isinstance(placement_matrix, list) or len(placement_matrix) != 4
+                    or any(not isinstance(row, list) or len(row) != 4 for row in placement_matrix)
+                    or any(
+                        isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                        for row in placement_matrix for value in row
+                    )):
+                raise ProjectPersistenceError("Матрица размещения STEP-модели содержит некорректные параметры.")
+            step_model["placement_matrix"] = [
+                [float(value) for value in row] for row in placement_matrix
+            ]
+    raw_margins = pallet.get("pallet_margins")
+    pallet_margins = None
+    if raw_margins is not None:
+        if (not isinstance(raw_margins, list) or len(raw_margins) not in (2, 4)
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(value) or value < 0 for value in raw_margins)):
+            raise ProjectPersistenceError("Отступы поддона должны быть неотрицательными числами.")
+        values = [float(value) for value in raw_margins]
+        if len(values) == 2:
+            values = values * 2
+        pallet_margins = (values[0], values[1], values[2], values[3])
+    raw_links = pallet.get("pallet_margin_links")
+    pallet_margin_links = None
+    if raw_links is not None:
+        if not isinstance(raw_links, list) or len(raw_links) != 2 or any(type(value) is not bool for value in raw_links):
+            raise ProjectPersistenceError("Связи отступов должны быть логическими значениями.")
+        pallet_margin_links = (raw_links[0], raw_links[1])
     upper_layer, rounding_step, camera = pallet.get("upper_layer"), pallet.get("rounding_step"), view.get("camera")
     material_id = pallet.get("material_id", DEFAULT_MATERIAL_ID)
     if upper_layer not in ("length", "width") or rounding_step not in (0, 5, 50) or camera not in ("isometric", "top", "front", "side") or material_id not in MATERIALS:
@@ -212,6 +284,8 @@ def project_from_dict(raw: object) -> ProjectState:
         layer_sections[(layer_id, index)] = BeamSection(height, width)
     if not layer_sections:
         layer_sections = {(axis, index): section for (axis, index), section in beam_sections.items()}
+    hidden_layer_ids = _hidden_layer_ids(view, layer_ids)
+    locked_layer_ids = _layer_ids(view, layer_ids, "locked_layer_ids")
     manual_beams: list[ManualBeamInput] = []
     manual_ids: set[str] = set()
     raw_manual = pallet.get("manual_beams", [])
@@ -222,20 +296,38 @@ def project_from_dict(raw: object) -> ProjectState:
             beam_id = str(item["id"])
             first, second = item["first"], item["second"]
             reference = item.get("reference")
+            second_reference = item.get("second_reference")
             first_key = (str(first[0]), int(first[1]))
             second_key = (str(second[0]), int(second[1]))
             reference_key = (str(reference[0]), int(reference[1])) if reference is not None else None
+            second_reference_key = (str(second_reference[0]), int(second_reference[1])) if second_reference is not None else None
             section = BeamSection(float(item["height"]), float(item["width"]))
             distance = float(item["distance"])
+            physical_layer_id = item.get("physical_layer_id")
+            layer_offset = item.get("layer_offset", 0.0)
             first_face = item.get("first_face", "top")
             second_face = item.get("second_face", "top")
             reference_face = item.get("reference_face")
+            second_reference_face = item.get("second_reference_face")
+            raw_start_point = item.get("start_point")
+            start_point = (
+                tuple(float(value) for value in raw_start_point)
+                if raw_start_point is not None else None
+            )
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             raise ProjectPersistenceError("Пользовательский брус содержит некорректные параметры.") from exc
-        if (not beam_id or first_key[0] not in layer_ids or second_key[0] not in layer_ids
-                or (reference_key is not None and reference_key[0] not in layer_ids)
+        available_ids = layer_ids | manual_ids
+        if (not beam_id or first_key[0] not in available_ids or second_key[0] not in available_ids
+                or (reference_key is not None and reference_key[0] not in available_ids)
+                or (second_reference_key is not None and (second_reference_key[0] not in available_ids or reference_key is None
+                    or second_reference_key == reference_key
+                    or (reference_face, second_reference_face) not in (("x_min", "x_max"), ("x_max", "x_min"), ("y_min", "y_max"), ("y_max", "y_min"))))
+                or (second_reference_key is None and second_reference_face is not None)
+                or (physical_layer_id is not None and (not isinstance(physical_layer_id, str) or physical_layer_id not in layer_ids))
+                or isinstance(layer_offset, bool) or not isinstance(layer_offset, (int, float)) or not math.isfinite(layer_offset)
                 or first_face not in ("top", "bottom") or second_face not in ("top", "bottom")
                 or reference_face not in (None, "top", "bottom", "x_min", "x_max", "y_min", "y_max")
+                or (start_point is not None and (len(start_point) != 3 or not all(math.isfinite(value) for value in start_point)))
                 or not math.isfinite(distance) or not all(value > 0 and math.isfinite(value) for value in (section.height, section.width))):
             raise ProjectPersistenceError("Пользовательский брус содержит недопустимые параметры.")
         if beam_id in manual_ids:
@@ -245,8 +337,14 @@ def project_from_dict(raw: object) -> ProjectState:
             beam_id, first_key, second_key, distance, section,
             reference_support=reference_key, reference_face=reference_face,
             first_face=first_face, second_face=second_face,
+            start_point=start_point,
+            second_reference_support=second_reference_key, second_reference_face=second_reference_face,
+            physical_layer_id=physical_layer_id, layer_offset=float(layer_offset),
         ))
     return ProjectState(
+        step_model=step_model,
+        pallet_margins=pallet_margins,
+        pallet_margin_links=pallet_margin_links,
         length_input=length_input,
         width_input=width_input,
         upper_layer=upper_layer,
@@ -260,13 +358,52 @@ def project_from_dict(raw: object) -> ProjectState:
         camera=camera,
         show_length_dimensions=_boolean(view, "show_length_dimensions", True),
         show_width_dimensions=_boolean(view, "show_width_dimensions", True),
+        show_grid=_boolean(view, "show_grid", True),
+        hidden_layer_ids=hidden_layer_ids,
+        locked_layer_ids=locked_layer_ids,
     )
 
 
-def save_project(path: str | Path, state: ProjectState) -> None:
+def _hidden_layer_ids(view: dict[str, Any], layer_ids: set[str]) -> list[str]:
+    """Read persisted layer visibility without breaking older project files."""
+    return _layer_ids(view, layer_ids, "hidden_layer_ids")
+
+
+def _layer_ids(view: dict[str, Any], layer_ids: set[str], field: str) -> list[str]:
+    raw = view.get(field, [])
+    if not isinstance(raw, list) or any(not isinstance(layer_id, str) for layer_id in raw):
+        raise ProjectPersistenceError("Слои должны быть списком идентификаторов.")
+    if len(raw) != len(set(raw)) or any(layer_id not in layer_ids for layer_id in raw):
+        raise ProjectPersistenceError("Слои содержат недопустимый идентификатор.")
+    return list(raw)
+
+
+def _project_history_from_dict(raw: object) -> ProjectHistoryData:
+    if not isinstance(raw, dict) or set(raw) != {"undo", "redo"}:
+        raise ProjectPersistenceError("История изменений проекта содержит некорректные данные.")
+    undo, redo = raw.get("undo"), raw.get("redo")
+    if (not isinstance(undo, list) or not isinstance(redo, list)
+            or len(undo) + len(redo) > HISTORY_LIMIT):
+        raise ProjectPersistenceError("История изменений проекта содержит недопустимое число снимков.")
+
+    snapshots: dict[str, list[dict[str, Any]]] = {"undo": [], "redo": []}
+    for stack_name, stack in (("undo", undo), ("redo", redo)):
+        for snapshot in stack:
+            if not isinstance(snapshot, dict) or "history" in snapshot:
+                raise ProjectPersistenceError("История изменений проекта содержит некорректный снимок.")
+            try:
+                snapshots[stack_name].append(project_to_dict(project_from_dict(snapshot)))
+            except (ProjectPersistenceError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
+                raise ProjectPersistenceError("История изменений проекта содержит некорректный снимок.") from exc
+    return snapshots
+
+
+def save_project(path: str | Path, state: ProjectState, history: object | None = None) -> None:
     """Atomically replace a project only after its JSON passes the load validator."""
     destination = Path(path)
     payload = project_to_dict(state)
+    if history is not None:
+        payload["history"] = _project_history_from_dict(history)
     project_from_dict(payload)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_name: str | None = None
@@ -324,9 +461,22 @@ def save_project(path: str | Path, state: ProjectState) -> None:
             Path(temporary_name).unlink(missing_ok=True)
 
 
-def load_project(path: str | Path) -> ProjectState:
+def load_project_with_history(
+    path: str | Path,
+) -> tuple[ProjectState, ProjectHistoryData | None, bool]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ProjectPersistenceError("Не удалось прочитать файл проекта.") from exc
-    return project_from_dict(raw)
+    state = project_from_dict(raw)
+    if not isinstance(raw, dict) or raw.get("format_version") != FORMAT_VERSION or "history" not in raw:
+        return state, None, False
+    try:
+        history = _project_history_from_dict(raw["history"])
+    except ProjectPersistenceError:
+        return state, None, True
+    return state, history, False
+
+
+def load_project(path: str | Path) -> ProjectState:
+    return load_project_with_history(path)[0]

@@ -15,9 +15,12 @@ Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 UninstallDisplayName={#AppName}
+SetupIconFile=installer_icon.ico
+UninstallDisplayIcon={app}\App\PalletLab.exe
 
 [Files]
 Source: "{#AppDist}\*"; DestDir: "{app}\App"; Flags: recursesubdirs ignoreversion
+Source: "installed.marker"; DestDir: "{app}\App"; DestName: ".palletlab-installed"; Flags: ignoreversion
 Source: "{#UpdaterDist}\*"; DestDir: "{app}\Updater"; Flags: recursesubdirs ignoreversion
 
 [Icons]

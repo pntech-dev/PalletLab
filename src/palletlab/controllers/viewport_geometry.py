@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
-from palletlab.core.models import InsertionSlot, ManualBeamInput, PalletAxis, PalletResult
+from palletlab.core.models import DirectionResult, InsertionSlot, ManualBeamInput, PalletAxis, PalletResult
 from palletlab.core.validation import CalculationError
+
+DimensionAxis = PalletAxis | Literal["height"]
 
 
 @dataclass(frozen=True)
@@ -25,7 +28,7 @@ class PreviewBox:
 @dataclass(frozen=True)
 class EditableDimension:
     layer_id: str
-    axis: PalletAxis
+    axis: DimensionAxis
     index: int
     value: float
     start: tuple[float, float, float]
@@ -52,44 +55,55 @@ def beam_faces(result: PalletResult, layer_id: str) -> tuple[tuple[float, float]
     return tuple((beam.y - beam.size_y / 2, beam.y + beam.size_y / 2) for beam in beams)
 
 
-def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...]) -> tuple[InsertionMarker, ...]:
+def insertion_markers(result: PalletResult, slots: tuple[InsertionSlot, ...],
+                      directions: dict[str, DirectionResult] | None = None) -> tuple[InsertionMarker, ...]:
     size = max(24.0, min(result.pallet_length, result.pallet_width) * 0.06)
     layer_number = {layer.layer_id: number for number, layer in enumerate(result.layers, start=1)}
     markers = []
     for slot in slots:
         layer_id = slot.layer_id or slot.axis
-        faces = beam_faces(result, layer_id)
-        start = faces[slot.after_beam_index][1]
-        end = faces[slot.after_beam_index + 1][0]
+        beams = {beam.layer_index: beam for beam in result.beams_3d if beam.layer_id == layer_id}
+        left, right = beams.get(slot.after_beam_index), beams.get(slot.after_beam_index + 1)
+        if left is None or right is None:
+            # A deleted edge beam remains represented in the direction input
+            # so it can be restored by project editing, but it has no rendered
+            # neighbour for an insertion marker.  Do not reinterpret its stale
+            # index as a different visible gap.
+            continue
+        start = left.x + left.size_x / 2 if slot.axis == "length" else left.y + left.size_y / 2
+        end = right.x - right.size_x / 2 if slot.axis == "length" else right.y - right.size_y / 2
         position = (start + end) / 2
         # A stack may contain equal grids on several layers.  Markers placed
         # above the pallet then overlap perfectly and only the top actor can
         # be picked.  Put each layer on its own outer guide line while keeping
         # it aligned with the exact gap it represents.
-        # ``PalletView`` gives a plus a hitbox of ``size * 2.4``.  The guide
-        # spacing must exceed that hitbox, otherwise a click on a third-layer
-        # marker can be intercepted by the same gap in the first layer.
+        # Keep guide spacing wider than the marker hitboxes so markers from
+        # different layers remain independently selectable.
         guide_offset = max(64.0, size * 2.6) * layer_number.get(layer_id, 1)
         center = ((position, _display_y(result, result.pallet_width + guide_offset), result.pallet_height + 5)
                   if slot.axis == "length"
                   else (result.pallet_length + guide_offset, _display_y(result, position), result.pallet_height + 5))
-        markers.append(InsertionMarker(slot, center, size, insertion_preview(result, slot, slot.suggested_clear_gap)))
+        direction = directions.get(layer_id) if directions else None
+        markers.append(InsertionMarker(slot, center, size, insertion_preview(result, slot, slot.suggested_clear_gap, direction)))
     return tuple(markers)
 
 
-def insertion_preview(result: PalletResult, slot: InsertionSlot, clear_gap: float) -> PreviewBox:
+def insertion_preview(result: PalletResult, slot: InsertionSlot, clear_gap: float,
+                      direction: DirectionResult | None = None) -> PreviewBox:
     layer_id = slot.layer_id or slot.axis
     beams = tuple(beam for beam in result.beams_3d if (beam.layer_id or beam.orientation) == layer_id)
     if not beams:
         raise CalculationError("Слой для добавления бруса больше не существует.")
-    source = beams[slot.after_beam_index]
-    faces = beam_faces(result, layer_id)
-    center = faces[slot.after_beam_index][1] + source.size_x / 2 + max(0.0, clear_gap) if slot.axis == "length" else faces[slot.after_beam_index][1] + source.size_y / 2 + max(0.0, clear_gap)
+    source = next((beam for beam in beams if beam.layer_index == slot.after_beam_index), None)
+    if source is None:
+        raise CalculationError("Выбранный брус больше не существует.")
+    direction = direction or (result.length_result if slot.axis == "length" else result.width_result)
+    center = direction.beam_centers[slot.after_beam_index] + direction.beam_width + max(0.0, clear_gap)
     if slot.axis == "length":
         return PreviewBox((center, _display_y(result, source.y), source.z),
-                          (source.size_x, source.size_y, source.size_z))
+                          (direction.beam_width, source.size_y, direction.beam_height))
     return PreviewBox((source.x, _display_y(result, center), source.z),
-                      (source.size_x, source.size_y, source.size_z))
+                      (source.size_x, direction.beam_width, direction.beam_height))
 
 
 def editable_dimensions(
@@ -108,28 +122,12 @@ def editable_dimensions(
         layer_id for layer_id, beams in layer_beams.items()
         if not layer_id.startswith("manual-") and len(beams) > 1
     )
-    # Show one clear dimension chain per axis.  Prefer a parallel layer whose
-    # visible outer faces still cover the pallet envelope.  An upper layer can
-    # have both edge beams deliberately hidden; in that case its remaining
-    # beams must not make the dimensions disappear while a lower parallel
-    # layer still provides the real outer faces.
-    visible_layer_by_axis: dict[PalletAxis, str] = {}
     for layer_id in dimension_layers:
         beams = layer_beams[layer_id]
         axis: PalletAxis = "length" if beams[0].orientation == "width" else "width"
-        current = visible_layer_by_axis.get(axis)
-        if current is None or _dimension_layer_priority(result, beams, axis) > _dimension_layer_priority(
-            result, layer_beams[current], axis,
-        ):
-            visible_layer_by_axis[axis] = layer_id
-    for layer_id in dimension_layers:
-        beams = layer_beams[layer_id]
-        axis: PalletAxis = "length" if beams[0].orientation == "width" else "width"
-        # One clear dimension chain per axis is readable and corresponds to
-        # the editable visible grid.  Repeating it for every stacked layer
-        # causes extension lines to cross as soon as sections differ.
-        if visible_layer_by_axis[axis] != layer_id:
-            continue
+        # Every structural layer keeps its own editable chain.  The arranging
+        # pass below gives each line a separate guide offset, so lower layers
+        # remain measurable after a higher layer has beams removed.
         # Use the same pitch for both directions.
         offset = max(50.0, result.pallet_width * 0.045)
         faces = beam_faces(result, layer_id)
@@ -143,6 +141,7 @@ def editable_dimensions(
                 start_point, end_point = (-offset * index, _display_y(result, base), result.pallet_height + 2), (-offset * index, _display_y(result, end), result.pallet_height + 2)
             value = end - base
             handles.append(EditableDimension(layer_id, axis, beams[index].layer_index, value, start_point, end_point))
+    handles = _deduplicate_structural_dimensions(handles)
     # The calculated pallet envelope remains meaningful after every beam of
     # one direction is hidden.  Do not make its overall length/width vanish
     # merely because there is no longer a same-direction chain to edit: the
@@ -153,7 +152,29 @@ def editable_dimensions(
         if result.beams_3d and _needs_envelope_dimension(result, axis, handles):
             handles.append(_envelope_dimension(result, axis))
     handles.extend(_manual_beam_dimensions(result, manual_beams, handles))
-    return _arrange_base_dimensions(result, tuple(handles))
+    arranged = list(_arrange_base_dimensions(result, tuple(handles)))
+    if result.beams_3d and result.pallet_height > 0:
+        arranged.append(_height_dimension(result))
+    return tuple(arranged)
+
+
+def _deduplicate_structural_dimensions(dimensions: list[EditableDimension]) -> list[EditableDimension]:
+    """Keep one guide for equal layer dimensions while retaining real differences.
+
+    Equivalent stacked layers would otherwise create coincident chains that
+    are hard to read and select.  Iterate from the topmost layer so the one
+    remaining guide still belongs to the visible upper construction.
+    """
+    retained: list[EditableDimension] = []
+    for candidate in reversed(dimensions):
+        if any(
+            item.axis == candidate.axis and abs(item.value - candidate.value) <= 1e-6
+            for item in retained
+        ):
+            continue
+        retained.append(candidate)
+    retained.reverse()
+    return retained
 
 
 def _envelope_dimension(result: PalletResult, axis: PalletAxis) -> EditableDimension:
@@ -171,6 +192,24 @@ def _envelope_dimension(result: PalletResult, axis: PalletAxis) -> EditableDimen
         start, end = (-offset, _display_y(result, 0.0), z), (-offset, _display_y(result, result.pallet_width), z)
     return EditableDimension(f"pallet-{axis}", axis, 0, result.pallet_length if axis == "length" else result.pallet_width,
                              start, end, editable=True)
+
+
+def _height_dimension(result: PalletResult) -> EditableDimension:
+    """Return a single read-only overall height dimension for the pallet."""
+    offset = max(50.0, result.pallet_width * 0.045)
+    x = result.pallet_length + offset
+    y = _display_y(result, 0.0)
+    return EditableDimension(
+        "pallet-height",
+        "height",
+        0,
+        result.pallet_height,
+        (x, y, 0.0),
+        (x, y, result.pallet_height),
+        editable=False,
+        start_extension=(result.pallet_length, y, 0.0),
+        end_extension=(result.pallet_length, y, result.pallet_height),
+    )
 
 
 def _needs_envelope_dimension(
@@ -254,7 +293,7 @@ def _manual_beam_dimensions(
         if beam is None:
             continue
         axis: PalletAxis = "length" if beam.orientation == "width" else "width"
-        reference = source.get(item.reference_support) if item.reference_support else None
+        reference = source.get(item.reference_support) if item.reference_support and item.second_reference_support is None else None
         position = _manual_measurement_edge(beam, axis)
         if reference is None:
             counts[axis] += 1
@@ -272,19 +311,20 @@ def _manual_beam_dimensions(
             if axis == "length":
                 start = (reference_position, _display_y(result, result.pallet_width + line_offset), result.pallet_height + 2)
                 end = (position, _display_y(result, result.pallet_width + line_offset), result.pallet_height + 2)
-                start_extension = (reference_position, _display_y(result, reference.y + reference.size_y / 2), result.pallet_height + 2)
-                end_extension = (position, _display_y(result, beam.y + beam.size_y / 2), result.pallet_height + 2)
+                start_extension = (reference_position, _display_y(result, reference.y + reference.size_y / 2), reference.z + reference.size_z / 2)
+                end_extension = (position, _display_y(result, beam.y + beam.size_y / 2), beam.z + beam.size_z / 2)
             else:
                 start = (result.pallet_length + line_offset, _display_y(result, reference_position), result.pallet_height + 2)
                 end = (result.pallet_length + line_offset, _display_y(result, position), result.pallet_height + 2)
-                start_extension = (reference.x + reference.size_x / 2, _display_y(result, reference_position), result.pallet_height + 2)
-                end_extension = (beam.x + beam.size_x / 2, _display_y(result, position), result.pallet_height + 2)
+                start_extension = (reference.x + reference.size_x / 2, _display_y(result, reference_position), reference.z + reference.size_z / 2)
+                end_extension = (beam.x + beam.size_x / 2, _display_y(result, position), beam.z + beam.size_z / 2)
         if reference is None:
             start_extension = None
             end_extension = None
         dimensions.append(EditableDimension(
             item.beam_id, axis, 0, abs(position - (0.0 if reference is None else reference_position)), start, end,
-            editable=True, start_extension=start_extension, end_extension=end_extension, edit_value=item.distance,
+            editable=item.second_reference_support is None, start_extension=start_extension, end_extension=end_extension,
+            edit_value=item.distance if item.second_reference_support is None else None,
         ))
     return tuple(dimensions)
 

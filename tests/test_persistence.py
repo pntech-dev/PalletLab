@@ -27,6 +27,7 @@ def _state() -> ProjectState:
 
 def test_project_json_round_trip_preserves_configuration_not_transient_state(tmp_path):
     state = _state()
+    state.hidden_layer_ids = ["length"]
     state.active_tool = "deletion"
     state.selected_for_deletion["length"].add(2)
     state.beam_sections[("length", 2)] = BeamSection(100, 75)
@@ -41,6 +42,7 @@ def test_project_json_round_trip_preserves_configuration_not_transient_state(tmp
     assert restored.material_id == "spruce"
     assert restored.camera == "top"
     assert restored.show_length_dimensions is False
+    assert restored.hidden_layer_ids == ["length"]
     assert restored.active_tool == "none"
     assert restored.selected_for_deletion == {"length": set(), "width": set()}
     assert restored.beam_sections == {("length", 2): BeamSection(100, 75)}
@@ -48,12 +50,105 @@ def test_project_json_round_trip_preserves_configuration_not_transient_state(tmp
         LayerInput("width", "width", state.width_input), LayerInput("length", "length", state.length_input)
     ]
     assert restored.layer_sections == {("length", 2): BeamSection(100, 75)}
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 3
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 4
 
 
 def test_project_json_rejects_unknown_or_invalid_format():
     with pytest.raises(ProjectPersistenceError):
         project_from_dict({"format_version": 99})
+
+
+def test_version_three_projects_remain_supported():
+    payload = project_to_dict(_state())
+    payload["format_version"] = 3
+
+    assert project_from_dict(payload).material_id == "spruce"
+
+
+def test_project_history_limit_is_fifty_combined_snapshots(tmp_path):
+    state = _state()
+    snapshot = project_to_dict(state)
+    path = tmp_path / "project.json"
+
+    save_project(path, state, {"undo": [snapshot] * 25, "redo": [snapshot] * 25})
+    saved_history = json.loads(path.read_text(encoding="utf-8"))["history"]
+    assert len(saved_history["undo"]) + len(saved_history["redo"]) == 50
+
+    with pytest.raises(ProjectPersistenceError, match="число снимков"):
+        save_project(path, state, {"undo": [snapshot] * 26, "redo": [snapshot] * 25})
+
+
+def test_step_reference_and_placement_round_trip_and_validate(tmp_path):
+    from palletlab.application.service import ApplicationService
+
+    state = _state()
+    placement_matrix = [
+        [1.0, 0.0, 0.0, 100.0],
+        [0.0, 1.0, 0.0, 200.0],
+        [0.0, 0.0, 1.0, 300.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    state.step_model = {
+        "source": str(tmp_path / "model.step"),
+        "transform": list(range(16)),
+        "starts": [100, 150],
+        "placement_matrix": placement_matrix,
+    }
+    path = tmp_path / "project.palletlab.json"
+    save_project(path, state)
+    assert load_project(path).step_model == state.step_model
+    calculated = ApplicationService().calculate(project_to_dict(state))
+    assert calculated["ok"]
+    assert calculated["snapshot"]["project"]["step_model"] == state.step_model
+    def step_payload():
+        payload = project_to_dict(state)
+        payload["step_model"] = {
+            **payload["step_model"],
+            "transform": list(payload["step_model"]["transform"]),
+            "placement_matrix": [list(row) for row in payload["step_model"]["placement_matrix"]],
+        }
+        return payload
+
+    payload = step_payload()
+    payload["step_model"].pop("placement_matrix")
+    assert project_from_dict(payload).step_model == {
+        "source": str(tmp_path / "model.step"),
+        "transform": list(range(16)),
+        "starts": [100, 150],
+    }
+    payload = step_payload()
+    payload["step_model"]["transform"] = [1, 2]
+    with pytest.raises(ProjectPersistenceError, match="STEP-модели"):
+        project_from_dict(payload)
+    payload = step_payload()
+    payload["step_model"]["placement_matrix"][1][1] = float("nan")
+    with pytest.raises(ProjectPersistenceError, match="Матрица размещения"):
+        project_from_dict(payload)
+
+
+def test_step_bearing_height_round_trips_and_rejects_invalid_values():
+    state = _state()
+    state.step_model = {"source": "model.step", "transform": [0] * 16, "starts": [0, 0], "bearing_height": 210}
+    payload = project_to_dict(state)
+    assert project_from_dict(payload).step_model["bearing_height"] == 210
+    for value in (-1, True, float("nan"), "210"):
+        payload["step_model"]["bearing_height"] = value
+        with pytest.raises(ProjectPersistenceError, match="Высота опоры"):
+            project_from_dict(payload)
+
+
+def test_common_pallet_margins_survive_round_trip_and_validate():
+    state = _state()
+    state.pallet_margins = (120, 175, 80, 90)
+    state.pallet_margin_links = (False, True)
+    payload = project_to_dict(state)
+    assert project_from_dict(payload).pallet_margins == (120, 175, 80, 90)
+    assert project_from_dict(payload).pallet_margin_links == (False, True)
+    payload["pallet"]["pallet_margins"] = [120, 175]
+    assert project_from_dict(payload).pallet_margins == (120, 175, 120, 175)
+    payload["pallet"]["pallet_margins"] = [-1, 175]
+    with pytest.raises(ProjectPersistenceError):
+        project_from_dict(payload)
 
 
 def test_version_two_project_is_migrated_to_an_ordered_layer_stack(tmp_path):
@@ -215,3 +310,25 @@ def test_project_rejects_duplicate_manual_beam_ids():
 
     with pytest.raises(ProjectPersistenceError, match="не должны повторяться"):
         project_from_dict(raw)
+
+
+def test_locked_layers_round_trip_and_old_projects_default_to_unlocked():
+    state = _state()
+    state.locked_layer_ids = ["length"]
+    payload = project_to_dict(state)
+    assert project_from_dict(payload).locked_layer_ids == ["length"]
+    del payload["view"]["locked_layer_ids"]
+    assert project_from_dict(payload).locked_layer_ids == []
+    for invalid in (["missing"], ["length", "length"], "length"):
+        payload["view"]["locked_layer_ids"] = invalid
+        with pytest.raises(ProjectPersistenceError):
+            project_from_dict(payload)
+
+
+def test_grid_visibility_round_trips_and_defaults_for_old_projects():
+    state = _state()
+    state.show_grid = False
+    payload = project_to_dict(state)
+    assert project_from_dict(payload).show_grid is False
+    del payload["view"]["show_grid"]
+    assert project_from_dict(payload).show_grid is True

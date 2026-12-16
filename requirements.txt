@@ -1,6 +1,5 @@
 PyQt5>=5.15,<5.16
 pyvista>=0.46,<0.47
-pyvistaqt>=0.11,<0.12
 # OpenCascade B-Rep kernel used by the STEP support-detection prototype.
 cadquery-ocp>=7.7
 pytest>=8.0,<9.0
@@ -10,4 +9,5 @@ pyinstaller>=6.0,<7.0
 pyinstaller-hooks-contrib==2026.7
 pywin32>=306
 pythonnet>=3.0,<4.0
+pywebview>=6.2,<6.3
 

@@ -38,6 +38,17 @@ def _validate_measurements(values: Iterable[tuple[str, float]], *, allow_empty: 
             raise CalculationError(f"{name}: значение должно быть больше нуля.")
 
 
+def direction_raw_size(data: DirectionInput) -> float:
+    """Return the layer's requested envelope before rounding."""
+    return (data.margin_start + data.first_edge_to_support + sum(data.support_distances)
+            + data.last_support_to_edge + data.margin_end)
+
+
+def direction_for_envelope(data: DirectionInput, raw_size: float) -> DirectionInput:
+    """Extend a layer for geometry calculations without mutating its input."""
+    return replace(data, last_support_to_edge=data.last_support_to_edge + max(0.0, raw_size - direction_raw_size(data)))
+
+
 def calculate_direction(data: DirectionInput) -> DirectionResult:
     """Calculate centres and clear gaps along one axis.
 
@@ -157,6 +168,9 @@ def insert_beam_input(
 ) -> DirectionInput:
     """Translate a face-gap insertion into the existing support-spacing input model."""
     center = inserted_beam_center(direction, after_beam_index, clear_gap)
+    data = replace(data, hidden_beam_indices=tuple(
+        index + 1 if index > after_beam_index else index for index in data.hidden_beam_indices
+    ))
     if data.support_positions is not None:
         positions = list(data.support_positions)
         positions.insert(after_beam_index, center)
@@ -238,19 +252,24 @@ def set_beam_face_distance_input(
 
     Dimension annotations are measured from the outer face of the first edge
     beam.  Moving an internal dimension changes that support beam centre;
-    moving the final dimension changes the pallet's end margin.
+    moving the final dimension changes the last support-to-edge distance.
     """
     last_index = len(direction.beam_centers) - 1
     if not 0 < beam_index <= last_index:
         raise CalculationError("Изменять можно только размер от первого края поддона.")
     _validate_measurements((("Новое расстояние", face_distance),))
     if beam_index == last_index:
-        margin_end = data.margin_end + face_distance - direction.raw_pallet_size
-        _validate_measurements((("Отступ поддона с конца", margin_end),), allow_empty=True)
-        return replace(data, margin_end=margin_end)
+        last_support_to_edge = data.last_support_to_edge + face_distance - direction.raw_pallet_size
+        _validate_measurements((("От последней опоры до габарита", last_support_to_edge),), allow_empty=True)
+        return replace(data, last_support_to_edge=last_support_to_edge)
     positions = list(direction.beam_centers[1:-1])
     positions[beam_index - 1] = face_distance + direction.beam_width / 2
-    return _input_with_support_positions(data, direction, positions)
+    updated = _input_with_support_positions(data, direction, positions)
+    if beam_index == last_index - 1:
+        # Keep the trailing clearance tied to the last support so resizing and
+        # reversing this dimension also reverses the pallet envelope.
+        return replace(updated, last_support_to_edge=data.last_support_to_edge)
+    return updated
 
 
 def _section_for(
@@ -287,14 +306,18 @@ def _validate_sections(
             )
 
 
-def build_multilayer_pallet(layers: Sequence[LayerDefinition]) -> PalletResult:
+def build_multilayer_pallet(
+    layers: Sequence[LayerDefinition],
+    *,
+    fallback_directions: Mapping[PalletAxis, DirectionResult] | None = None,
+) -> PalletResult:
     """Build any number of layers supplied from bottom to top.
 
     Every layer has its own beam grid and section set.  The first layer is
     top-aligned so a shorter selected beam cannot leave the second layer
     hanging; every later layer starts at the bearing plane of the layer below.
-    A pallet must contain at least one X-grid and one Y-grid layer in order to
-    define both external dimensions.
+    A layer stack may contain any mix of axes.  When an axis is absent, its
+    remembered direction supplies the corresponding external dimension.
     """
     if not layers:
         raise CalculationError("Поддон должен содержать хотя бы один слой.")
@@ -305,16 +328,19 @@ def build_multilayer_pallet(layers: Sequence[LayerDefinition]) -> PalletResult:
         if layer.axis not in by_axis:
             raise CalculationError("Направление слоя должно быть «длина» или «ширина».")
         by_axis[layer.axis].append(layer)
-    if not by_axis["length"] or not by_axis["width"]:
-        raise CalculationError("Для габаритов поддона нужны слои по длине и ширине.")
-
-    def axis_size(axis: PalletAxis) -> float:
-        sizes = [layer.direction.pallet_size for layer in by_axis[axis]]
+    def axis_result(axis: PalletAxis) -> DirectionResult:
+        axis_layers = by_axis[axis]
+        if not axis_layers:
+            if fallback_directions and axis in fallback_directions:
+                return fallback_directions[axis]
+            return layers[0].direction
+        sizes = [layer.direction.pallet_size for layer in axis_layers]
         if any(not math.isclose(size, sizes[0], abs_tol=EPSILON) for size in sizes[1:]):
             raise CalculationError(f"Слои по оси {axis} должны иметь одинаковый габарит поддона.")
-        return sizes[0]
+        return axis_layers[0].direction
 
-    pallet_length, pallet_width = axis_size("length"), axis_size("width")
+    length_result, width_result = axis_result("length"), axis_result("width")
+    pallet_length, pallet_width = length_result.pallet_size, width_result.pallet_size
     beams: list[Beam3D] = []
     calculated_layers: list[LayerResult] = []
     base_z = 0.0
@@ -336,7 +362,7 @@ def build_multilayer_pallet(layers: Sequence[LayerDefinition]) -> PalletResult:
                 continue
             # The first layer is top-aligned to provide one continuous bearing
             # plane for the next layer.  Other layers rest on the plane below.
-            z = top_z - section.height / 2 if layer_index == 0 else base_z + section.height / 2
+            z = top_z - section.height / 2 if layer_index == 0 or layer.align_top else base_z + section.height / 2
             if layer.axis == "length":
                 beams.append(Beam3D(
                     centre, pallet_width / 2, z, section.width, pallet_width, section.height,
@@ -352,8 +378,6 @@ def build_multilayer_pallet(layers: Sequence[LayerDefinition]) -> PalletResult:
         ))
         base_z = top_z
 
-    length_result = by_axis["length"][0].direction
-    width_result = by_axis["width"][0].direction
     result = PalletResult(
         length_result, width_result, pallet_length, pallet_width, base_z,
         layers[-1].axis, tuple(beams), tuple(calculated_layers),

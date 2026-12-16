@@ -7,7 +7,6 @@ from palletlab.core.calculator import (build_multilayer_pallet, build_pallet, ca
 from palletlab.core.calculator import set_beam_face_distance_input
 from palletlab.core.models import BeamSection, DirectionInput, LayerDefinition
 from palletlab.core.validation import CalculationError
-from palletlab.visualization.pallet_view import PalletView
 
 
 WIDTH_EXAMPLE = DirectionInput(70, 50, (560, 720), 277.55, 179, 100, 100)
@@ -162,6 +161,21 @@ def test_multilayer_calculator_places_arbitrary_layers_in_bottom_to_top_order():
     assert {beam.layer_id for beam in result.beams_3d} == {"bottom", "middle", "top"}
 
 
+def test_multilayer_calculator_allows_a_single_axis_layer_stack():
+    length = calculate_direction(LENGTH_EXAMPLE)
+    width = calculate_direction(WIDTH_EXAMPLE)
+
+    result = build_multilayer_pallet(
+        (LayerDefinition("only", "length", length),),
+        fallback_directions={"width": width},
+    )
+
+    assert result.pallet_length == pytest.approx(length.pallet_size)
+    assert result.pallet_width == pytest.approx(width.pallet_size)
+    assert [layer.layer_id for layer in result.layers] == ["only"]
+    assert {beam.layer_id for beam in result.beams_3d} == {"only"}
+
+
 def test_multilayer_first_layer_aligns_shorter_beams_to_its_bearing_plane():
     length = calculate_direction(LENGTH_EXAMPLE)
     width = calculate_direction(WIDTH_EXAMPLE)
@@ -261,6 +275,33 @@ def test_editing_a_displayed_distance_moves_its_internal_beam_and_updates_input_
     assert updated_input.support_distances == pytest.approx((1302, 228, 1300, 499))
 
 
+def test_moving_the_last_internal_beam_past_the_edge_grows_the_pallet():
+    direction = calculate_direction(LENGTH_EXAMPLE)
+    last_internal = direction.beam_count - 2
+    previous_face = direction.beam_centers[last_internal] - direction.beam_width / 2
+
+    updated_input = set_beam_face_distance_input(
+        LENGTH_EXAMPLE, direction, last_internal, previous_face + 1500,
+    )
+    recalculated = calculate_direction(updated_input)
+
+    assert recalculated.pallet_size == pytest.approx(direction.pallet_size + 1500)
+    assert recalculated.beam_centers[last_internal] - direction.beam_width / 2 == pytest.approx(previous_face + 1500)
+    assert updated_input.last_support_to_edge == LENGTH_EXAMPLE.last_support_to_edge
+    assert updated_input.margin_start == LENGTH_EXAMPLE.margin_start
+    assert updated_input.margin_end == LENGTH_EXAMPLE.margin_end
+
+    restored_input = set_beam_face_distance_input(updated_input, recalculated, last_internal, previous_face)
+    restored = calculate_direction(restored_input)
+
+    assert restored.pallet_size == pytest.approx(direction.pallet_size)
+    assert restored.beam_centers == pytest.approx(direction.beam_centers)
+    assert restored_input.support_distances == pytest.approx(LENGTH_EXAMPLE.support_distances)
+    assert restored_input.last_support_to_edge == LENGTH_EXAMPLE.last_support_to_edge
+    assert restored_input.margin_start == LENGTH_EXAMPLE.margin_start
+    assert restored_input.margin_end == LENGTH_EXAMPLE.margin_end
+
+
 def test_editing_the_first_edge_dimension_is_rejected():
     direction = calculate_direction(LENGTH_EXAMPLE)
     with pytest.raises(CalculationError, match="первого края"):
@@ -271,42 +312,7 @@ def test_editing_the_final_dimension_changes_the_pallet_size():
     direction = calculate_direction(LENGTH_EXAMPLE)
     updated_input = set_beam_face_distance_input(LENGTH_EXAMPLE, direction, direction.beam_count - 1, 4300)
 
-    assert updated_input.margin_end == pytest.approx(196)
+    assert updated_input.margin_start == LENGTH_EXAMPLE.margin_start
+    assert updated_input.margin_end == LENGTH_EXAMPLE.margin_end
+    assert updated_input.last_support_to_edge == pytest.approx(LENGTH_EXAMPLE.last_support_to_edge + 96)
     assert calculate_direction(updated_input).pallet_size == pytest.approx(4300)
-
-
-class _DimensionRecorder:
-    """Minimal non-Qt receiver for testing the coordinates passed to PyVista."""
-
-    _display_y = staticmethod(PalletView._display_y)
-
-    def __init__(self):
-        self.segments = []
-        self.labels = []
-
-    def _add_dimension_segment(self, start, end, name):
-        self.segments.append((start, end, name))
-
-    def _add_t_end(self, point, perpendicular, size, name):
-        pass
-
-    def add_point_labels(self, points, labels, **kwargs):
-        self.labels = list(zip(points, labels))
-
-
-def test_view_dimensions_are_cumulative_from_the_first_beam_outer_face():
-    length = calculate_direction(LENGTH_EXAMPLE)
-    width = calculate_direction(WIDTH_EXAMPLE)
-    result = build_pallet(length, width)
-    recorder = _DimensionRecorder()
-
-    PalletView._add_length_gap_dimensions(recorder, result)
-
-    dimension_segments = [segment for segment in recorder.segments if segment[2].startswith("length-dimension-")]
-    assert len(dimension_segments) == len(length.beam_centers) - 1
-    assert dimension_segments[0][0][0] == pytest.approx(0)
-    for index, segment in enumerate(dimension_segments[:-1], start=1):
-        assert segment[1][0] == pytest.approx(length.beam_centers[index] - length.beam_width / 2)
-    assert recorder.labels[0][1] == f"{length.beam_centers[1] - length.beam_width / 2:g} mm"
-    assert dimension_segments[-1][1][0] == pytest.approx(length.pallet_size)
-    assert recorder.labels[-1][1] == f"{length.pallet_size:g} mm"

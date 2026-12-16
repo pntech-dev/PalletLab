@@ -1,21 +1,35 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Lean, fast-starting Windows build configuration for PalletLab.
+"""Windows build configuration for the React/pywebview PalletLab desktop app.
 
 Build manually with ``pyinstaller palletlab.spec``. The ``onedir`` layout is
-intentional: VTK's native libraries stay beside the executable instead of
-being unpacked into a temporary directory at every application start.
+intentional: the React bundle and desktop integration resources stay beside
+the executable instead of being unpacked into a temporary directory at every
+application start.
 """
 
 APP_NAME = "PalletLab"
 
-# These modules are imported dynamically by PyVista/VTK's Qt integration and
-# cannot always be discovered from the application's direct imports.
+from pathlib import Path
+
+HELPER_DIR = Path("build/SolidWorksDrawingHelper")
+if not (HELPER_DIR / "SolidWorksDrawingHelper.exe").is_file():
+    raise SystemExit("Build SolidWorksDrawingHelper before packaging; see docs/CAD_CHECKS.en.md")
+
+# Portable debug symbols are build artifacts and are not needed to run the
+# helper. Filter them even when a developer reuses a previous publish folder.
+HELPER_FILES = [
+    (str(path), str(Path("tools/SolidWorksDrawingHelper") / path.relative_to(HELPER_DIR).parent))
+    for path in HELPER_DIR.rglob("*")
+    if path.is_file() and path.suffix.casefold() != ".pdb"
+]
+
+# The web host imports pywebview lazily so that command and bridge tests can
+# run without creating a desktop window.  PyInstaller cannot see that import
+# through the entry point and therefore needs the Windows backend explicitly.
 HIDDEN_IMPORTS = [
-    "palletlab.importers.step_model",
     "palletlab.importers.step_import_worker",
-    "pyvista.plotting._vtk",
-    "pyvista.plotting._vtk_gl",
-    "vtkmodules.qt.QVTKRenderWindowInteractor",
+    "webview",
+    "webview.platforms.winforms",
     "pythoncom",
     "pywintypes",
     "win32com",
@@ -24,9 +38,7 @@ HIDDEN_IMPORTS = [
     "Python.Runtime",
 ]
 
-# PalletLab does not use example data, test helpers, or alternative GUI
-# backends. PyVista's base package imports ``pyvista.jupyter`` and Matplotlib
-# even in desktop mode, so those must remain available.
+# Qt is used by the separately packaged updater, not by the web desktop app.
 EXCLUDES = [
     "IPython",
     "PIL.ImageQt",
@@ -37,28 +49,21 @@ EXCLUDES = [
     "mypy",
     "mypyc",
     "mypy_extensions",
-    "pyvista.examples",
-    "pyvista.trame",
-    "tkinter",
-    "trame",
-    "trame_client",
-    "trame_server",
-    "trame_vtk",
-    "vtkmodules.gtk",
-    "vtkmodules.test",
-    "vtkmodules.tk",
+    "PyQt5",
+    # Avoid bundling the retired viewport or its Qt wrapper from old environments.
+    "pyvistaqt",
+    "qtpy",
 ]
 
 a = Analysis(
-    ["src/main.py"],
+    ["src/web_main.py"],
     pathex=["src"],
     binaries=[],
     datas=[
         ("VERSION", "."),
         ("icon.ico", "."),
-        ("src/palletlab/ui/assets/brand", "palletlab/ui/assets/brand"),
-        ("src/palletlab/ui/assets/icons", "palletlab/ui/assets/icons"),
-    ],
+        ("frontend/dist", "frontend/dist"),
+    ] + HELPER_FILES,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     runtime_hooks=[],

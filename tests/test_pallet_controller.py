@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from palletlab.controllers.pallet_controller import PalletController
 from palletlab.controllers.viewport_geometry import beam_faces, editable_dimensions, insertion_markers, insertion_preview
-from palletlab.core.calculator import calculate_direction, insertion_slots, insertion_slots_for_direction
+from palletlab.core.calculator import calculate_direction, direction_for_envelope, insertion_slots, insertion_slots_for_direction
 from palletlab.core.models import BeamSection, DirectionInput, LayerInput
 from palletlab.core.project_state import ProjectState
 
@@ -191,6 +193,95 @@ def test_adding_the_first_extra_layer_preserves_legacy_section_changes():
     assert errors == []
 
 
+def test_deleting_beams_on_a_new_layer_keeps_other_layers_section_changes():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    controller.set_section_selection("length", 1, True)
+    assert controller.apply_section_change(BeamSection(100, 80)) is not None
+    controller.clear_section_selection()
+
+    layers = [
+        LayerInput("length", "length", LENGTH_INPUT),
+        LayerInput("width", "width", WIDTH_INPUT),
+        LayerInput("layer-1", "length", LENGTH_INPUT),
+    ]
+    assert controller.calculate_layers(layers) is not None
+    controller.set_section_selection("layer-1", 2, True)
+    assert controller.apply_section_change(BeamSection(90, 60)) is not None
+    controller.clear_section_selection()
+
+    controller.set_deletion_selection("layer-1", 1, True)
+    assert controller.confirm_deletion() is not None
+    assert controller.recalculate_from_state() is not None
+
+    # Deleting an internal beam renumbers only the edited layer: the override
+    # of the untouched "length" layer stays on the same physical beam, while
+    # the override of the edited layer follows its new index.
+    assert state.layer_sections[("length", 1)] == BeamSection(100, 80)
+    assert state.layer_sections[("layer-1", 1)] == BeamSection(90, 60)
+    result = state.result
+    assert result is not None
+    length_beam = next(beam for beam in result.beams_3d if beam.layer_id == "length" and beam.layer_index == 1)
+    assert (length_beam.size_x, length_beam.size_z) == (80, 100)
+    edited_layer_beam = next(beam for beam in result.beams_3d if beam.layer_id == "layer-1" and beam.layer_index == 1)
+    assert (edited_layer_beam.size_x, edited_layer_beam.size_z) == (60, 90)
+    assert errors == []
+
+
+def test_insertion_uses_layer_section_even_if_anchor_was_manually_changed():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    layers = [
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", LENGTH_INPUT),
+    ]
+    assert controller.calculate_layers(layers) is not None
+    controller.set_section_selection("top", 1, True)
+    assert controller.apply_section_change(BeamSection(100, 80)) is not None
+    controller.clear_section_selection()
+
+    slot = next(slot for slot in insertion_slots_for_direction("top", "length", calculate_direction(LENGTH_INPUT))
+                if slot.after_beam_index == 1)
+    assert controller.begin_insertion(slot)
+    assert controller.confirm_insertion(100) is not None
+    assert controller.recalculate_from_state() is not None
+
+    assert state.layer_sections[("top", 2)] == BeamSection(70, 50)
+    added = next(beam for beam in state.result.beams_3d if beam.layer_id == "top" and beam.layer_index == 2)
+    assert (added.size_x, added.size_z) == (50, 70)
+    assert errors == []
+
+
+def test_insertion_without_section_overrides_keeps_the_layer_form_section():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    layers = [
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", LENGTH_INPUT),
+    ]
+    assert controller.calculate_layers(layers) is not None
+
+    slot = next(slot for slot in insertion_slots_for_direction("top", "length", calculate_direction(LENGTH_INPUT))
+                if slot.after_beam_index == 1)
+    assert controller.begin_insertion(slot)
+    assert controller.confirm_insertion(100) is not None
+    assert controller.recalculate_from_state() is not None
+
+    # An inserted beam keeps its initial section when the layer is edited.
+    assert state.layer_sections[("top", 2)] == BeamSection(70, 50)
+    added = next(beam for beam in state.result.beams_3d if beam.layer_id == "top" and beam.layer_index == 2)
+    assert (added.size_x, added.size_z) == (50, 70)
+    from dataclasses import replace
+    changed = [*state.layers[:-1], replace(state.layers[-1], direction=replace(state.layers[-1].direction, beam_height=100, beam_width=80))]
+    result = controller.calculate_layers(changed)
+    assert result is not None
+    inserted = next(beam for beam in result.beams_3d if beam.layer_id == "top" and beam.layer_index == 2)
+    automatic = next(beam for beam in result.beams_3d if beam.layer_id == "top" and beam.layer_index == 3)
+    assert (inserted.size_x, inserted.size_z) == (50, 70)
+    assert (automatic.size_x, automatic.size_z) == (80, 100)
+    assert errors == []
+
+
 def test_manual_beam_spans_the_outer_edges_of_two_selected_supports():
     controller, state, _view, _timer, _calculated, errors, _stale = _controller()
     result = controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width")
@@ -207,6 +298,27 @@ def test_manual_beam_spans_the_outer_edges_of_two_selected_supports():
     assert beam.x == pytest.approx(1025)
     assert beam.x - beam.size_x / 2 == pytest.approx(1000)
     assert state.manual_beams[0].section == BeamSection(70, 50)
+    assert errors == []
+
+
+def test_manual_beam_uses_outer_edges_even_when_the_viewport_click_is_saved():
+    controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
+    result = controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width")
+    assert result is not None
+    first, second = [beam for beam in result.beams_3d if beam.layer_id == "width"][:2]
+    clicked_y = first.y + first.size_y / 4
+
+    updated = controller.add_manual_beam(
+        ("width", 0), ("width", 1), 1000, BeamSection(70, 50),
+        start_point=(1000, clicked_y, first.z + first.size_z / 2),
+    )
+
+    assert updated is not None
+    beam = next(item for item in updated.beams_3d if item.layer_id == "manual-1")
+    expected_start = min(first.y - first.size_y / 2, second.y - second.size_y / 2)
+    expected_end = max(first.y + first.size_y / 2, second.y + second.size_y / 2)
+    assert beam.y - beam.size_y / 2 == pytest.approx(expected_start)
+    assert beam.y + beam.size_y / 2 == pytest.approx(expected_end)
     assert errors == []
 
 
@@ -233,11 +345,11 @@ def test_manual_beam_uses_the_selected_lateral_face_as_its_reference():
 
     updated = controller.add_manual_beam(
         ("width", 0), ("width", 1), 100, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_max",
+        reference_support=("length", 1), reference_face="x_max",
     )
     assert updated is not None
     beam = next(beam for beam in updated.beams_3d if beam.layer_id == "manual-1")
-    reference = next(beam for beam in result.beams_3d if beam.layer_id == "width" and beam.layer_index == 0)
+    reference = next(beam for beam in result.beams_3d if beam.layer_id == "length" and beam.layer_index == 1)
     assert beam.x == pytest.approx(reference.x + reference.size_x / 2 + 100 + beam.size_x / 2)
     assert errors == []
 
@@ -249,11 +361,11 @@ def test_negative_manual_beam_distance_keeps_its_absolute_edge_gap():
 
     result = controller.add_manual_beam(
         ("width", 0), ("width", 1), -300, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_max",
+        reference_support=("length", 2), reference_face="x_max",
     )
 
     assert result is not None
-    reference = next(beam for beam in original.beams_3d if beam.layer_id == "width" and beam.layer_index == 0)
+    reference = next(beam for beam in original.beams_3d if beam.layer_id == "length" and beam.layer_index == 2)
     beam = next(beam for beam in result.beams_3d if beam.layer_id == "manual-1")
     assert (reference.x - reference.size_x / 2) - (beam.x + beam.size_x / 2) == pytest.approx(300)
     dimension = next(item for item in editable_dimensions(result, tuple(state.manual_beams)) if item.layer_id == "manual-1")
@@ -268,11 +380,11 @@ def test_manual_beam_accepts_zero_offset_from_a_selected_lateral_face():
 
     updated = controller.add_manual_beam(
         ("width", 0), ("width", 1), 0, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_max",
+        reference_support=("length", 1), reference_face="x_max",
     )
     assert updated is not None
     beam = next(beam for beam in updated.beams_3d if beam.layer_id == "manual-1")
-    reference = next(beam for beam in result.beams_3d if beam.layer_id == "width" and beam.layer_index == 0)
+    reference = next(beam for beam in result.beams_3d if beam.layer_id == "length" and beam.layer_index == 1)
     assert beam.x == pytest.approx(reference.x + reference.size_x / 2 + beam.size_x / 2)
     assert errors == []
 
@@ -294,6 +406,133 @@ def test_manual_beam_can_use_a_previous_manual_beam_as_its_reference():
     assert second.x == pytest.approx(first.x + first.size_x / 2 + 100 + second.size_x / 2)
     assert state.manual_beams[-1].reference_support == ("manual-1", 0)
     assert errors == []
+
+
+@pytest.mark.parametrize(("support_layer", "reference_face", "axis"), [
+    ("width", "x_max", 0), ("length", "y_max", 1),
+])
+def test_deleting_manual_reference_keeps_dependent_beam_in_place_and_round_trips(support_layer, reference_face, axis):
+    from palletlab.application.service import ApplicationService
+    from palletlab.core.persistence import project_to_dict
+
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    assert controller.add_manual_beam((support_layer, 0), (support_layer, 1), 1000, BeamSection(70, 50)) is not None
+    result = controller.add_manual_beam(
+        (support_layer, 0), (support_layer, 1), 100, BeamSection(70, 50),
+        reference_support=("manual-1", 0), reference_face=reference_face,
+    )
+    assert result is not None
+    before = next(beam for beam in result.beams_3d if beam.layer_id == "manual-2")
+    response = ApplicationService().delete_beams(project_to_dict(state), {"manual-1": [0]})
+    assert response["ok"], response
+    snapshot = response["snapshot"]
+    retained = next(beam for beam in snapshot["pallet"]["beams"] if beam["layerId"] == "manual-2")
+    assert retained["center"] == pytest.approx([before.x, before.y, before.z])
+    saved = snapshot["project"]["pallet"]["manual_beams"][0]
+    assert saved.get("reference") is None
+    expected_distance = before.x - before.size_x / 2 if axis == 0 else before.y - before.size_y / 2
+    assert saved["distance"] == pytest.approx(expected_distance)
+    reloaded = ApplicationService().calculate(snapshot["project"])
+    assert reloaded["ok"], reloaded
+    assert next(beam for beam in reloaded["snapshot"]["pallet"]["beams"]
+                if beam["layerId"] == "manual-2")["center"] == pytest.approx(retained["center"])
+    assert errors == []
+
+
+def test_deleting_manual_beam_still_rejects_actual_supported_beams():
+    from palletlab.application.service import ApplicationService
+
+    service = ApplicationService()
+    supports = [{"layerId": "length", "layerIndex": 1}, {"layerId": "length", "layerIndex": 2}]
+    first = service.add_manual_beam(service.default_project(), supports,
+                                    {"distance": 100, "section": {"height": 70, "width": 50}})
+    assert first["ok"], first
+    second = service.add_manual_beam(first["snapshot"]["project"],
+                                     [{"layerId": "manual-1", "layerIndex": 0},
+                                      {"layerId": "width", "layerIndex": 1}],
+                                     {"distance": 100, "section": {"height": 70, "width": 50}})
+    assert second["ok"], second
+    assert not service.delete_beams(second["snapshot"]["project"], {"manual-1": [0]})["ok"]
+
+
+@pytest.mark.parametrize(("layer", "axis", "first_face", "second_face"), [
+    ("width", "x", "x_max", "x_min"), ("length", "y", "y_max", "y_min"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_manual_beam_stays_centered_between_faces(layer, axis, first_face, second_face, reverse):
+    from dataclasses import replace
+    from palletlab.core.persistence import project_from_dict, project_to_dict
+
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    reference_layer = "length" if layer == "width" else "width"
+    ref1, ref2 = (reference_layer, 0), (reference_layer, 1)
+    if reverse:
+        ref1, ref2, first_face, second_face = ref2, ref1, second_face, first_face
+    result = controller.add_manual_beam(
+        (layer, 0), (layer, 1), 0, BeamSection(70, 50),
+        reference_support=ref1, reference_face=first_face,
+        second_reference_support=ref2, second_reference_face=second_face,
+    )
+    assert result is not None
+
+    def verify(pallet):
+        beam = next(item for item in pallet.beams_3d if item.layer_id == "manual-1")
+        refs = [next(item for item in pallet.beams_3d if (item.layer_id, item.layer_index) == key) for key in (ref1, ref2)]
+        first_coordinate = controller._reference_face_coordinate(refs[0], first_face)
+        second_coordinate = controller._reference_face_coordinate(refs[1], second_face)
+        assert getattr(beam, axis) == pytest.approx((first_coordinate + second_coordinate) / 2)
+        dimension = next(item for item in editable_dimensions(pallet, tuple(state.manual_beams)) if item.layer_id == "manual-1")
+        assert dimension.start[0 if axis == "x" else 1] == pytest.approx(0 if axis == "x" else pallet.pallet_width)
+        assert dimension.value == pytest.approx(abs(getattr(beam, axis) - beam.size_x / 2 if axis == "x" else beam.y - beam.size_y / 2))
+        assert not dimension.editable
+
+    verify(result)
+    saved = project_to_dict(state)
+    restored = project_from_dict(saved)
+    assert restored.manual_beams[0].second_reference_support == ref2
+    assert restored.manual_beams[0].second_reference_face == second_face
+    changed_length = replace(LENGTH_INPUT, support_distances=(1270, *LENGTH_INPUT.support_distances[1:]))
+    changed_width = replace(WIDTH_INPUT, support_distances=(760, *WIDTH_INPUT.support_distances[1:]))
+    changed = controller.calculate(changed_length, changed_width, "width")
+    assert changed is not None
+    verify(changed)
+    assert errors == []
+
+
+def test_centered_manual_beam_rejects_faces_that_do_not_face_each_other():
+    controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    result = controller.add_manual_beam(
+        ("width", 0), ("width", 1), 0, BeamSection(70, 50),
+        reference_support=("length", 0), reference_face="x_min",
+        second_reference_support=("length", 1), second_reference_face="x_max",
+    )
+    assert result is None
+    assert errors
+
+
+def test_centered_manual_beam_rejects_an_oversized_section_and_keeps_position_after_reference_deletion():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    assert controller.add_manual_beam(
+        ("width", 0), ("width", 1), 0, BeamSection(70, 50),
+        reference_support=("length", 0), reference_face="x_max",
+        second_reference_support=("length", 1), second_reference_face="x_min",
+    ) is not None
+    controller.set_section_selection("manual-1", 0, True)
+    assert controller.apply_section_change(BeamSection(70, 500)) is None
+    assert state.manual_beams[0].section == BeamSection(70, 50)
+    original = next(beam for beam in state.result.beams_3d if beam.layer_id == "manual-1")
+    controller.set_deletion_selection("length", 1, True)
+    assert controller.confirm_deletion() is not None
+    assert state.manual_beams[0].reference_support is None
+    assert state.manual_beams[0].second_reference_support is None
+    rebuilt = controller.recalculate_from_state()
+    assert rebuilt is not None
+    assert next(beam for beam in rebuilt.beams_3d if beam.layer_id == "manual-1") == original
+    assert errors
 
 
 def test_manual_beam_dimensions_follow_the_chosen_reference_side():
@@ -319,12 +558,12 @@ def test_manual_beam_dimensions_follow_the_chosen_reference_side():
     assert original is not None
     from_object = controller.add_manual_beam(
         ("width", 0), ("width", 1), 100, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_max",
+        reference_support=("length", 1), reference_face="x_max",
     )
     assert from_object is not None
     dimensions = editable_dimensions(from_object, tuple(state.manual_beams))
     object_dimension = next(item for item in dimensions if item.layer_id == "manual-1")
-    reference = next(beam for beam in original.beams_3d if beam.layer_id == "width" and beam.layer_index == 0)
+    reference = next(beam for beam in original.beams_3d if beam.layer_id == "length" and beam.layer_index == 1)
     regular_length_dimensions = [item for item in dimensions if item.axis == "length" and item.editable and item.layer_id != "manual-1"]
     assert object_dimension.value == pytest.approx(100)
     assert object_dimension.start[0] == pytest.approx(reference.x + reference.size_x / 2)
@@ -333,6 +572,34 @@ def test_manual_beam_dimensions_follow_the_chosen_reference_side():
     assert object_dimension.start_extension is not None
     assert object_dimension.end_extension is not None
     assert object_dimension.start_extension[1] != pytest.approx(from_object.pallet_width)
+    assert errors == []
+
+
+@pytest.mark.parametrize(("support_layer", "face", "axis"), [("width", "x_max", 0), ("length", "y_max", 1)])
+@pytest.mark.parametrize("distance", [100, -100])
+def test_web_manual_dimension_extensions_touch_the_actual_beam_faces(support_layer, face, axis, distance):
+    from palletlab.application.snapshots import pallet_snapshot
+
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
+    result = controller.add_manual_beam(
+        (support_layer, 0), (support_layer, 1), distance, BeamSection(70, 50),
+        reference_support=(("length" if support_layer == "width" else "width"), 1), reference_face=face,
+    )
+    assert result is not None
+    reference = next(beam for beam in result.beams_3d if beam.layer_id == ("length" if support_layer == "width" else "width") and beam.layer_index == 1)
+    added = next(beam for beam in result.beams_3d if beam.layer_id == "manual-1")
+    dimension = next(item for item in pallet_snapshot(result, tuple(state.manual_beams))["dimensions"]
+                     if item["layerId"] == "manual-1")
+    reference_direction = 1 if distance >= 0 else -1
+    for endpoint, beam, direction in ((dimension["startExtension"], reference, reference_direction),
+                                      (dimension["endExtension"], added, -reference_direction)):
+        centers = (beam.x, beam.y)
+        sizes = (beam.size_x, beam.size_y)
+        assert endpoint[axis] == pytest.approx(centers[axis] + direction * sizes[axis] / 2)
+        assert endpoint[1 - axis] == pytest.approx(centers[1 - axis] + sizes[1 - axis] / 2)
+        assert endpoint[2] == pytest.approx(beam.z + beam.size_z / 2)
+    assert abs(dimension["end"][axis] - dimension["start"][axis]) == pytest.approx(100)
     assert errors == []
 
 
@@ -345,14 +612,28 @@ def test_three_layer_pallet_accepts_a_manual_beam_at_the_base_point_and_section_
     ]
     assert controller.calculate_layers(layers) is not None
 
-    assert controller.add_manual_beam(("middle", 0), ("middle", 1), 0, BeamSection(70, 50)) is not None
+    assert controller.add_manual_beam(("middle", 0), ("middle", 1), 1000, BeamSection(70, 50)) is not None
     controller.set_section_selection("manual-1", 0, True)
     assert controller.apply_section_change(BeamSection(100, 80)) is not None
-    assert state.manual_beams[0].distance == 0
+    assert state.manual_beams[0].distance == 1000
     assert errors == []
 
 
-def test_identical_dimensions_of_parallel_layers_are_not_duplicated():
+def test_three_layer_pallet_rejects_a_manual_beam_above_its_top_layer():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    layers = [
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", LENGTH_INPUT),
+    ]
+    assert controller.calculate_layers(layers) is not None
+
+    assert controller.add_manual_beam(("top", 0), ("top", 1), 0, BeamSection(70, 50)) is None
+    assert state.manual_beams == []
+    assert "выше верхнего слоя" in errors[-1][0]
+
+
+def test_identical_parallel_layers_share_one_dimension_chain():
     controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
     result = controller.calculate_layers([
         LayerInput("bottom", "length", LENGTH_INPUT),
@@ -364,10 +645,11 @@ def test_identical_dimensions_of_parallel_layers_are_not_duplicated():
     dimensions = editable_dimensions(result)
     length_dimensions = [item for item in dimensions if item.axis == "length"]
     assert len(length_dimensions) == len(result.length_result.beam_centers) - 1
+    assert {item.layer_id for item in length_dimensions} == {"top"}
     assert errors == []
 
 
-def test_dimension_chain_uses_faces_of_the_uppermost_parallel_layer():
+def test_dimension_chains_include_parallel_layers_with_different_sections():
     controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
     assert controller.calculate_layers([
         LayerInput("bottom", "length", LENGTH_INPUT),
@@ -379,11 +661,11 @@ def test_dimension_chain_uses_faces_of_the_uppermost_parallel_layer():
     assert result is not None
 
     dimensions = editable_dimensions(result)
-    assert {item.layer_id for item in dimensions if item.axis == "length"} == {"top"}
+    assert {item.layer_id for item in dimensions if item.axis == "length"} == {"bottom", "top"}
     assert errors == []
 
 
-def test_dimension_chain_falls_back_to_a_parallel_layer_when_top_edge_beams_are_hidden():
+def test_dimension_chains_keep_the_lower_layer_when_top_edge_beams_are_hidden():
     controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
     result = controller.calculate_layers([
         LayerInput("bottom", "length", LENGTH_INPUT),
@@ -400,7 +682,7 @@ def test_dimension_chain_falls_back_to_a_parallel_layer_when_top_edge_beams_are_
 
     assert updated is not None
     dimensions = editable_dimensions(updated)
-    assert {item.layer_id for item in dimensions if item.axis == "length"} == {"bottom"}
+    assert {item.layer_id for item in dimensions if item.axis == "length"} == {"bottom", "top"}
     assert errors == []
 
 
@@ -454,7 +736,9 @@ def test_envelope_dimension_edits_the_last_physical_beam_of_its_axis():
     assert controller.confirm_distance_edit(1000) is not None
 
     assert state.length_input is not None
-    assert state.length_input.margin_end != original.margin_end
+    assert state.length_input.margin_start == original.margin_start
+    assert state.length_input.margin_end == original.margin_end
+    assert state.length_input.last_support_to_edge == pytest.approx(800)
     assert errors == []
 
 
@@ -557,8 +841,118 @@ def test_final_dimension_edit_keeps_parallel_multilayer_grids_on_one_envelope():
     updated = controller.recalculate_from_state()
 
     assert updated is not None
-    length_sizes = [calculate_direction(layer.direction).pallet_size for layer in state.layers if layer.axis == "length"]
-    assert length_sizes == [updated.pallet_length, updated.pallet_length]
+    assert state.layers[0].direction == LENGTH_INPUT
+    assert state.layers[2].direction.last_support_to_edge == pytest.approx(LENGTH_INPUT.last_support_to_edge + 100)
+    assert updated.pallet_length == pytest.approx(result.pallet_length + 100)
+    assert errors == []
+
+
+def test_parallel_layers_keep_independent_supports_and_use_longest_envelope():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    short = replace(LENGTH_INPUT, support_distances=(500,))
+    layers = [
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", short),
+    ]
+    result = controller.calculate_layers(layers)
+    assert result is not None
+    assert state.layers == layers
+    assert result.pallet_length == calculate_direction(LENGTH_INPUT).pallet_size
+    top = [beam for beam in result.beams_3d if beam.layer_id == "top"]
+    assert top[-1].x + top[-1].size_x / 2 == pytest.approx(result.pallet_length)
+    assert top[1].x == pytest.approx(short.margin_start + short.first_edge_to_support)
+    assert errors == []
+
+    empty_grid = replace(short, support_distances=())
+    shortened = [layers[0], layers[1], replace(layers[2], direction=empty_grid)]
+    assert controller.calculate_layers(shortened) is not None
+    assert state.layers == shortened
+    assert state.result.pallet_length == result.pallet_length
+
+
+def test_manual_beam_must_be_inside_pallet_and_not_intersect_another_beam():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width")
+    assert controller.add_manual_beam(("width", 0), ("width", 1), 10000, BeamSection(70, 50)) is None
+    controller.calculate_layers([LayerInput("bottom", "length", LENGTH_INPUT),
+                                 LayerInput("middle", "width", WIDTH_INPUT),
+                                 LayerInput("top", "length", LENGTH_INPUT)])
+    assert controller.add_manual_beam(("middle", 0), ("middle", 1), 0, BeamSection(70, 50)) is None
+    assert not state.manual_beams
+    assert len(errors) == 2
+
+
+def test_shrinking_support_grid_cannot_silently_drop_a_manual_beam():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    layers = [LayerInput("bottom", "length", LENGTH_INPUT), LayerInput("middle", "width", WIDTH_INPUT),
+              LayerInput("top", "length", LENGTH_INPUT)]
+    assert controller.calculate_layers(layers) is not None
+    assert controller.add_manual_beam(("middle", 3), ("middle", 4), 1000, BeamSection(70, 50)) is not None
+    changed = list(state.layers)
+    changed[1] = replace(changed[1], direction=replace(changed[1].direction, support_distances=()))
+    assert controller.calculate_layers(changed) is None
+    assert len(state.manual_beams) == 1
+    assert errors
+
+
+def test_overall_size_edit_rejects_when_another_layer_sets_larger_size():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    short = replace(LENGTH_INPUT, support_distances=(500,))
+    layers = [LayerInput("bottom", "length", LENGTH_INPUT), LayerInput("middle", "width", WIDTH_INPUT),
+              LayerInput("top", "length", short)]
+    assert controller.calculate_layers(layers).pallet_length == 4204
+    controller.begin_distance_edit("pallet-length", 0)
+    assert controller.confirm_distance_edit(4000) is None
+    assert state.layers == layers
+    assert errors
+
+
+def test_dimension_edit_cannot_change_locked_layer_geometry():
+    from palletlab.application.service import ApplicationService
+    from palletlab.core.persistence import project_to_dict
+    controller, state, _view, _timer, _calculated, _errors, _stale = _controller()
+    short = replace(LENGTH_INPUT, support_distances=(500,))
+    controller.calculate_layers([LayerInput("bottom", "length", LENGTH_INPUT),
+                                 LayerInput("middle", "width", WIDTH_INPUT),
+                                 LayerInput("top", "length", short)])
+    state.locked_layer_ids = ["bottom"]
+    response = ApplicationService().change_beam_distance(
+        project_to_dict(state), {"layerId": "top", "beamIndex": 3}, 4500,
+    )
+    assert not response["ok"]
+    assert "заблокирован" in response["error"]
+
+
+def test_insertion_markers_do_not_reinterpret_hidden_beam_indices():
+    from palletlab.controllers.viewport_geometry import insertion_markers
+    controller, state, _view, _timer, _calculated, _errors, _stale = _controller()
+    controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width")
+    controller.set_deletion_selection("length", 0, True)
+    controller.confirm_deletion()
+    result = controller.recalculate_from_state()
+    direction = calculate_direction(state.length_input)
+    slots = insertion_slots_for_direction("length", "length", direction)
+    markers = insertion_markers(result, slots)
+    assert all(marker.slot.after_beam_index != 0 for marker in markers)
+    marker = next(marker for marker in markers if marker.slot.after_beam_index == 1)
+    assert marker.center[0] == pytest.approx((direction.beam_centers[1] + direction.beam_centers[2]) / 2)
+
+
+def test_insertion_into_extended_short_layer_uses_rendered_envelope():
+    controller, state, _view, _timer, _calculated, errors, _stale = _controller()
+    short = replace(LENGTH_INPUT, support_distances=(500,))
+    layers = [LayerInput("bottom", "length", LENGTH_INPUT), LayerInput("top", "length", short)]
+    result = controller.calculate_layers(layers)
+    assert result is not None
+    effective = calculate_direction(direction_for_envelope(short, result.length_result.raw_pallet_size))
+    slot = insertion_slots_for_direction("top", "length", effective)[-1]
+    assert controller.begin_insertion(slot)
+    assert controller.confirm_insertion(slot.suggested_clear_gap) is not None
+    rebuilt = controller.recalculate_from_state()
+    assert rebuilt is not None
+    assert state.layers[0].direction == LENGTH_INPUT
+    assert rebuilt.pallet_length == result.pallet_length
     assert errors == []
 
 
@@ -567,7 +961,7 @@ def test_manual_beam_distance_can_be_changed_with_its_signed_input_value():
     assert controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width") is not None
     assert controller.add_manual_beam(
         ("width", 0), ("width", 1), 100, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_max",
+        reference_support=("length", 2), reference_face="x_max",
     ) is not None
 
     controller.begin_distance_edit("manual-1", 0)
@@ -654,7 +1048,7 @@ def test_insertion_reindexes_manual_beam_supports_to_the_same_physical_beams():
     result = controller.calculate(LENGTH_INPUT, WIDTH_INPUT, "width")
     assert controller.add_manual_beam(
         ("width", 0), ("width", 1), 1000, BeamSection(70, 50),
-        reference_support=("width", 0), reference_face="x_min",
+        reference_support=("length", 1), reference_face="x_max",
     ) is not None
     slot = next(slot for slot in insertion_slots(result, "width") if slot.after_beam_index == 0)
 
@@ -664,7 +1058,7 @@ def test_insertion_reindexes_manual_beam_supports_to_the_same_physical_beams():
     manual = state.manual_beams[0]
     assert manual.first_support == ("width", 0)
     assert manual.second_support == ("width", 2)
-    assert manual.reference_support == ("width", 0)
+    assert manual.reference_support == ("length", 1)
     assert controller.recalculate_from_state() is not None
     assert errors == []
 
@@ -708,7 +1102,7 @@ def test_viewport_geometry_is_prepared_outside_the_3d_view():
     assert markers[0].slot is slot
     assert markers[0].preview.size == preview.size
     assert preview.size[0] == result.length_result.beam_width
-    assert {dimension.axis for dimension in dimensions} == {"length", "width"}
+    assert {dimension.axis for dimension in dimensions} == {"length", "width", "height"}
 
 
 def test_viewport_geometry_uses_actual_faces_after_a_section_change():
@@ -724,3 +1118,23 @@ def test_viewport_geometry_uses_actual_faces_after_a_section_change():
     first_internal = next(item for item in dimensions if item.axis == "length" and item.index == 1)
     assert faces[1][0] == pytest.approx(length.beam_centers[1] - 40)
     assert first_internal.value == pytest.approx(faces[1][0] - faces[0][0])
+
+
+def test_overall_height_dimension_appears_once_for_multilayer_pallet():
+    controller, _state, _view, _timer, _calculated, errors, _stale = _controller()
+    result = controller.calculate_layers([
+        LayerInput("bottom", "length", LENGTH_INPUT),
+        LayerInput("middle", "width", WIDTH_INPUT),
+        LayerInput("top", "length", LENGTH_INPUT),
+    ])
+    assert result is not None
+    dimensions = editable_dimensions(result)
+    height_dimensions = [item for item in dimensions if item.axis == "height"]
+    assert len(height_dimensions) == 1
+    height = height_dimensions[0]
+    assert height.layer_id == "pallet-height"
+    assert height.editable is False
+    assert height.value == pytest.approx(result.pallet_height)
+    assert height.start[2] == pytest.approx(0.0)
+    assert height.end[2] == pytest.approx(result.pallet_height)
+    assert errors == []

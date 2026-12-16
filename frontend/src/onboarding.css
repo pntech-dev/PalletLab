@@ -1,0 +1,35 @@
+.guide-overlay { position: fixed; inset: 0; z-index: 10000; overflow: hidden; }
+.guide-backdrop { position: absolute; inset: 0; background: var(--surface-overlay); }
+.guide-spotlight { position: fixed; border-radius: 12px; box-shadow: 0 0 0 2px var(--color-blue-600), 0 0 0 9999px var(--surface-overlay); pointer-events: none; transition: left 440ms cubic-bezier(.22, 1, .36, 1), top 440ms cubic-bezier(.22, 1, .36, 1), width 440ms cubic-bezier(.22, 1, .36, 1), height 440ms cubic-bezier(.22, 1, .36, 1); }
+.guide-card { position: fixed; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-6); max-height: calc(100vh - 32px); overflow: auto; padding: var(--space-4); border-radius: var(--radius-panel); background: var(--color-white); color: var(--text-primary); box-shadow: var(--shadow-card); animation: guide-enter 300ms cubic-bezier(.23, 1, .32, 1) both; transition: left 440ms cubic-bezier(.22, 1, .36, 1), top 440ms cubic-bezier(.22, 1, .36, 1); }
+.guide-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.guide-label { color: var(--color-neutral-700); font-size: 14px; font-weight: 500; line-height: var(--line-height-ui); }
+button.ui-button.guide-close { display: grid; place-items: center; min-width: 36px; min-height: 36px; width: 36px; height: 36px; padding: var(--space-2); cursor: pointer; }
+.guide-progress { display: flex; align-items: center; gap: var(--space-2); }
+.guide-progress-track { flex: 1 1 0; min-width: 0; height: 8px; border-radius: 9999px; background: var(--color-neutral-100); overflow: hidden; }
+.guide-progress-track span { display: block; height: 100%; border-radius: 9999px; background: var(--color-blue-600); transition: width 440ms cubic-bezier(.22, 1, .36, 1); }
+.guide-counter { color: var(--color-blue-600); font-size: 12px; line-height: var(--line-height-ui); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.guide-copy h2 { margin: 0 0 var(--space-2); color: var(--color-neutral-700); font-size: 16px; font-weight: 600; line-height: var(--line-height-ui); }
+.guide-copy p { margin: 0; color: var(--color-neutral-500); font-size: 14px; line-height: var(--line-height-ui); }
+.guide-error { margin: 0; color: var(--color-red-700); font-size: 12px; line-height: var(--line-height-ui); }
+.guide-footer, .guide-navigation { display: flex; align-items: center; gap: 8px; }
+.guide-footer { justify-content: space-between; }
+.guide-footer .ui-button { white-space: nowrap; }
+.guide-footer > button { padding-inline: var(--space-2); }
+.guide-footer button:active, .guide-close:active { transform: scale(.97); }
+/* Arrow motion adapted from Lucide Animated; see design/lucide-animated.LICENSE. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .guide-navigation button.is-icon-animating .lucide-move-left path:first-child { animation: guide-arrow-left-head 400ms ease-in-out; }
+    .guide-navigation button.is-icon-animating .lucide-move-left path:last-child { animation: guide-move-left-shaft 400ms ease-in-out; }
+    .guide-navigation button.is-icon-animating .lucide-move-right path:first-child { animation: guide-arrow-right-head 400ms ease-in-out; }
+    .guide-navigation button.is-icon-animating .lucide-move-right path:last-child { animation: guide-move-right-shaft 400ms ease-in-out; }
+}
+@keyframes guide-arrow-left-head { 50% { transform: translateX(2px); } }
+@keyframes guide-arrow-right-head { 50% { transform: translateX(-2px); } }
+@keyframes guide-arrow-left-shaft { 0%, 100% { d: path("M19 12H5"); } 50% { d: path("M19 12H10"); } }
+@keyframes guide-arrow-right-shaft { 0%, 100% { d: path("M5 12h14"); } 50% { d: path("M5 12h9"); } }
+@keyframes guide-move-left-shaft { 0%, 100% { d: path("M2 12H22"); } 50% { d: path("M5 12H22"); } }
+@keyframes guide-move-right-shaft { 0%, 100% { d: path("M2 12H22"); } 50% { d: path("M2 12H19"); } }
+@keyframes guide-enter { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .guide-spotlight, .guide-progress span, .guide-card { transition: none; } .guide-card { animation: none; } }
+@media (max-width: 430px) { .guide-footer { flex-wrap: wrap; gap: var(--space-2); } .guide-navigation { margin-left: auto; } }

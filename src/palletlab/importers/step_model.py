@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import tempfile
@@ -13,7 +14,7 @@ import numpy as np
 import pyvista as pv
 
 from palletlab.core.models import DirectionInput
-from palletlab.core.calculator import round_to_fifty, round_up_to_five
+from palletlab.core.storage import prune_cache
 
 try:
     from OCP.BRep import BRep_Tool
@@ -40,6 +41,7 @@ SUPPORT_RGB = np.array((230, 41, 51), dtype=np.uint8)
 PARALLEL_COSINE = math.cos(math.radians(0.5))
 HORIZONTAL_COSINE = math.cos(math.radians(2.0))
 CACHE_VERSION = 6
+NATIVE_GEOMETRY_VERSION = 2
 CACHE_MAX_FILES = 32
 CACHE_MAX_BYTES = 5_000_000_000
 LARGE_STEP_BYTES = 20_000_000
@@ -64,6 +66,35 @@ class ImportedStepModel:
     faces: tuple[StepFace, ...]
     plane_tolerance: float
     source_path: Path
+    dependencies: tuple[tuple[str, int, int], ...] = ()
+    configuration: str | None = None
+    visual_only_components: tuple[str, ...] = ()
+
+
+def _dependencies_current(dependencies) -> bool:
+    for name, size, modified in dependencies:
+        try:
+            stat = Path(name).stat()
+        except FileNotFoundError:
+            if (size, modified) == (-1, -1):
+                continue
+            return False
+        if (size, modified) == (-1, -1) or stat.st_size != size or stat.st_mtime_ns != modified:
+            return False
+    return True
+
+
+def missing_native_dependencies(filename: str | Path) -> tuple[str, ...]:
+    """Return missing imported source paths recorded in a valid native cache."""
+    source_path = Path(filename).expanduser().resolve()
+    if native_cache_configuration(source_path) is None:
+        return ()
+    try:
+        with np.load(_cache_path(source_path), allow_pickle=False) as cached:
+            dependencies = json.loads(str(cached["dependencies"]))
+        return tuple(name for name, size, modified in dependencies if (size, modified) == (-1, -1))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
 
 
 def cache_directory() -> Path:
@@ -99,7 +130,7 @@ def _prune_cache(directory: Path) -> None:
         total = sum(entry.stat().st_size for entry in entries)
         for position, entry in enumerate(entries):
             if (not entry.name.startswith(f"step-view-v{CACHE_VERSION}-")
-                    or position >= CACHE_MAX_FILES or total > CACHE_MAX_BYTES):
+                    or position >= CACHE_MAX_FILES):
                 size = entry.stat().st_size
                 _discard_cache(entry)
                 total -= size
@@ -123,6 +154,15 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
                     or int(cached["source_mtime_ns"]) != source.st_mtime_ns):
                 _discard_cache(path)
                 return None
+            dependencies = tuple(tuple(item) for item in json.loads(str(cached["dependencies"]))) if "dependencies" in cached else ()
+            configuration = str(cached["configuration"]) if "configuration" in cached and str(cached["configuration"]) else None
+            if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"}:
+                if "native_geometry_version" not in cached or int(cached["native_geometry_version"]) != NATIVE_GEOMETRY_VERSION:
+                    return None
+                if not dependencies:
+                    return None
+                if not _dependencies_current(dependencies):
+                    return None
             mesh = pv.PolyData(np.asarray(cached["points"]), np.asarray(cached["cells"]))
             mesh.cell_data["step_face_index"] = np.asarray(cached["cell_face_indices"], dtype=np.int32)
             points = np.asarray(cached["face_points"], dtype=float)
@@ -135,7 +175,9 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
             # Feature contours are VTK line cells, not polygon faces.
             edges = pv.PolyData(np.asarray(cached["edge_points"]), lines=np.asarray(cached["edge_cells"]))
             diagonal = float(np.linalg.norm((mesh.bounds[1] - mesh.bounds[0], mesh.bounds[3] - mesh.bounds[2], mesh.bounds[5] - mesh.bounds[4])))
-            return ImportedStepModel(mesh, edges, faces, max(diagonal * 1e-6, 1e-9), source_path)
+            visual_only = tuple(json.loads(str(cached["visual_only_components"]))) if "visual_only_components" in cached else ()
+            return ImportedStepModel(mesh, edges, faces, max(diagonal * 1e-6, 1e-9), source_path, dependencies,
+                                     configuration, visual_only)
     except Exception:  # Cache data is untrusted and can be interrupted/corrupt.
         _discard_cache(path)
         return None
@@ -144,6 +186,30 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
 def load_cached_step_model(filename: str | Path) -> ImportedStepModel | None:
     """Load a completed cache without opening OpenCascade or tessellating again."""
     return _load_cached_model(Path(filename).expanduser().resolve())
+
+
+def native_cache_configuration(filename: str | Path) -> str | None:
+    """Validate native source dependencies without loading the display mesh."""
+    source_path = Path(filename).expanduser().resolve()
+    try:
+        stat = source_path.stat()
+        with np.load(_cache_path(source_path), allow_pickle=False) as cached:
+            if (int(cached["cache_version"]) != CACHE_VERSION
+                    or str(cached["source_path"]) != str(source_path)
+                    or int(cached["source_size"]) != stat.st_size
+                    or int(cached["source_mtime_ns"]) != stat.st_mtime_ns):
+                return None
+            configuration = str(cached["configuration"])
+            if "native_geometry_version" not in cached or int(cached["native_geometry_version"]) != NATIVE_GEOMETRY_VERSION:
+                return None
+            dependencies = json.loads(str(cached["dependencies"]))
+            if not configuration or not dependencies:
+                return None
+            if not _dependencies_current(dependencies):
+                return None
+            return configuration
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _save_cached_model(model: ImportedStepModel) -> None:
@@ -158,7 +224,11 @@ def _save_cached_model(model: ImportedStepModel) -> None:
         np.savez(
             temporary,
             cache_version=np.uint8(CACHE_VERSION), source_path=str(model.source_path),
+            native_geometry_version=np.uint8(NATIVE_GEOMETRY_VERSION),
             source_size=np.uint64(source.st_size), source_mtime_ns=np.uint64(source.st_mtime_ns),
+            dependencies=json.dumps(model.dependencies),
+            configuration=model.configuration or "",
+            visual_only_components=json.dumps(model.visual_only_components),
             points=model.mesh.points, cells=model.mesh.faces,
             edge_points=model.edges.points, edge_cells=model.edges.lines,
             cell_face_indices=model.mesh.cell_data["step_face_index"],
@@ -167,6 +237,7 @@ def _save_cached_model(model: ImportedStepModel) -> None:
         )
         temporary.replace(path)
         _prune_cache(path.parent)
+        prune_cache()
     except OSError:
         # Caching is only an acceleration. A read-only profile must not stop import.
         return
@@ -188,45 +259,44 @@ def _planar_face_geometry(face) -> tuple[np.ndarray | None, np.ndarray | None]:
     return np.array((location.X(), location.Y(), location.Z()), dtype=float), normal
 
 
-def _surface_centroid(points: np.ndarray, cells: list[int]) -> np.ndarray:
+def _surface_centroid(points: np.ndarray, cells: np.ndarray | list[int]) -> np.ndarray:
     """Return the area-weighted centroid of tessellated face triangles.
 
     A plane's origin is arbitrary in STEP.  In particular, it is not the
     centre of a circular foot, so support coordinates must be derived from the
     actual face surface instead.
     """
-    weighted = np.zeros(3)
-    total_area = 0.0
-    for offset in range(0, len(cells), 4):
-        first, second, third = cells[offset + 1:offset + 4]
-        triangle = points[[first, second, third]]
-        area = float(np.linalg.norm(np.cross(triangle[1] - triangle[0], triangle[2] - triangle[0]))) / 2.0
-        if area > 0:
-            weighted += area * triangle.mean(axis=0)
-            total_area += area
+    indices = np.asarray(cells, dtype=np.int64).reshape(-1, 4)[:, 1:]
+    triangles = points[indices]
+    areas = np.linalg.norm(
+        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]), axis=1,
+    ) / 2.0
+    valid = areas > 0
+    total_area = float(areas[valid].sum())
     if total_area <= 0:
         return points.mean(axis=0)
-    return weighted / total_area
+    return np.average(triangles[valid].mean(axis=1), axis=0, weights=areas[valid])
 
 
-def _face_triangles(face) -> tuple[np.ndarray, list[int]] | None:
+def _face_triangles(face) -> tuple[np.ndarray, np.ndarray] | None:
     location = TopLoc_Location()
     triangulation = BRep_Tool.Triangulation_s(face, location)
     if triangulation is None or triangulation.NbTriangles() == 0:
         return None
     transformation = location.Transformation()
-    points = []
+    points = np.empty((triangulation.NbNodes(), 3), dtype=float)
     for node_index in range(1, triangulation.NbNodes() + 1):
         point = triangulation.Node(node_index).Transformed(transformation)
-        points.append((point.X(), point.Y(), point.Z()))
-    cells: list[int] = []
+        points[node_index - 1] = (point.X(), point.Y(), point.Z())
+    cells = np.empty((triangulation.NbTriangles(), 4), dtype=np.int64)
+    cells[:, 0] = 3
     reversed_face = face.Orientation() == TopAbs_REVERSED
     for triangle_index in range(1, triangulation.NbTriangles() + 1):
         first, second, third = triangulation.Triangle(triangle_index).Get()
         if reversed_face:
             second, third = third, second
-        cells.extend((3, first - 1, second - 1, third - 1))
-    return np.asarray(points), cells
+        cells[triangle_index - 1, 1:] = (first - 1, second - 1, third - 1)
+    return points, cells
 
 
 def _shape_diagonal(shape) -> float:
@@ -265,7 +335,7 @@ def _tessellation_parameters(diagonal: float, source_size: int) -> tuple[float, 
     return max(diagonal * relative_deflection, 1e-9), math.radians(angular_deflection)
 
 
-def load_step_model(filename: str | Path, progress=None) -> ImportedStepModel:
+def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> ImportedStepModel:
     """Read a STEP file once and retain a mapping between triangles and B-Rep faces."""
     source_path = Path(filename).expanduser().resolve()
     if source_path.suffix.lower() not in {".step", ".stp"}:
@@ -276,11 +346,15 @@ def load_step_model(filename: str | Path, progress=None) -> ImportedStepModel:
         progress(2, "Проверяем кэш модели…")
     cached = _load_cached_model(source_path)
     if cached is not None:
+        if diagnostics:
+            diagnostics("vtk-cache-load")
         if progress:
             progress(100, "Модель загружена из кэша.")
         return cached
     if progress:
         progress(5, "Читаем STEP-файл…")
+    if diagnostics:
+        diagnostics("step-read-start")
     reader = STEPControl_Reader()
     if reader.ReadFile(str(source_path)) != IFSelect_RetDone:
         raise ValueError(f"OpenCascade не смог прочитать STEP-файл: {source_path}")
@@ -290,12 +364,15 @@ def load_step_model(filename: str | Path, progress=None) -> ImportedStepModel:
         raise ValueError("STEP-файл прочитан, но не содержит геометрии.")
     if progress:
         progress(10, "Подготавливаем геометрию…")
-    # This is the same scale-sensitive tessellation recipe proven in
-    # test_scripts/step_support_detector.py.
+    if diagnostics:
+        diagnostics("step-read-complete")
+    # Select tessellation tolerances according to model and file size.
     deflection, angular_deflection = _tessellation_parameters(
         _shape_diagonal(shape), source_path.stat().st_size,
     )
     BRepMesh_IncrementalMesh(shape, deflection, False, angular_deflection, True).Perform()
+    if diagnostics:
+        diagnostics("occt-tessellation-complete")
     counter = TopExp_Explorer(shape, TopAbs_FACE)
     face_count = 0
     while counter.More():
@@ -303,12 +380,16 @@ def load_step_model(filename: str | Path, progress=None) -> ImportedStepModel:
         counter.Next()
     faces: list[StepFace] = []
     point_blocks: list[np.ndarray] = []
-    cells: list[int] = []
-    cell_face_indices: list[int] = []
+    cell_blocks: list[np.ndarray] = []
+    face_index_blocks: list[np.ndarray] = []
     point_offset = 0
     explorer = TopExp_Explorer(shape, TopAbs_FACE)
     index = 0
     processed = 0
+    if progress:
+        progress(10, f"Преобразуем грани: 0/{face_count:,}")
+    if diagnostics:
+        diagnostics("face-conversion-progress", processed=0, total=face_count)
     while explorer.More():
         face = TopoDS.Face_s(explorer.Current())
         triangles = _face_triangles(face)
@@ -321,35 +402,47 @@ def load_step_model(filename: str | Path, progress=None) -> ImportedStepModel:
                 point = _surface_centroid(face_points, face_cells)
             faces.append(StepFace(index, point, normal))
             point_blocks.append(face_points)
-            for offset in range(0, len(face_cells), 4):
-                cells.extend((3, face_cells[offset + 1] + point_offset,
-                              face_cells[offset + 2] + point_offset,
-                              face_cells[offset + 3] + point_offset))
-                cell_face_indices.append(index)
+            translated_cells = face_cells.copy()
+            translated_cells[:, 1:] += point_offset
+            cell_blocks.append(translated_cells)
+            face_index_blocks.append(np.full(len(face_cells), index, dtype=np.int32))
             point_offset += len(face_points)
             index += 1
         explorer.Next()
         processed += 1
         if progress and (processed % max(1, face_count // 100) == 0 or processed == face_count):
             progress(10 + round(85 * processed / max(1, face_count)), f"Преобразуем грани: {processed:,}/{face_count:,}")
+            if diagnostics:
+                diagnostics("face-conversion-progress", processed=processed, total=face_count)
+    if diagnostics:
+        diagnostics("face-conversion-complete")
+        diagnostics("face-triangles-collected", faceCount=len(faces), triangleCount=sum(len(block) for block in face_index_blocks))
     if not faces:
         raise ValueError("В STEP-модели не найдено отображаемых граней.")
-    mesh = pv.PolyData(np.vstack(point_blocks), np.asarray(cells))
-    mesh.cell_data["step_face_index"] = np.asarray(cell_face_indices, dtype=np.int32)
+    if progress:
+        progress(93, "Подготавливаем геометрию…")
+    mesh = pv.PolyData(np.vstack(point_blocks), np.concatenate(cell_blocks).reshape(-1))
+    mesh.cell_data["step_face_index"] = np.concatenate(face_index_blocks)
     mesh.compute_normals(cell_normals=False, point_normals=True, inplace=True)
+    if diagnostics:
+        diagnostics("vtk-mesh-built", triangleCount=mesh.n_cells, vertexCount=mesh.n_points)
     if progress:
         progress(93, "Выделяем рёбра деталей…")
     edges = mesh.extract_feature_edges(
         feature_angle=30, boundary_edges=True, non_manifold_edges=True,
         feature_edges=True, manifold_edges=False,
     )
+    if diagnostics:
+        diagnostics("feature-edges-extracted", edgeCellCount=edges.n_cells)
     diagonal = float(np.linalg.norm((mesh.bounds[1] - mesh.bounds[0], mesh.bounds[3] - mesh.bounds[2], mesh.bounds[5] - mesh.bounds[4])))
     model = ImportedStepModel(mesh, edges, tuple(faces), max(diagonal * 1e-6, 1e-9), source_path)
     if progress:
         progress(96, "Сохраняем кэш модели…")
     _save_cached_model(model)
+    if diagnostics:
+        diagnostics("vtk-cache-written")
     if progress:
-        progress(100, "Модель готова.")
+        progress(100, "Подготавливаем модель…")
     return model
 
 
@@ -408,50 +501,43 @@ def _support_frame_mesh(source: pv.PolyData, frame: tuple[np.ndarray, np.ndarray
     return transformed
 
 
-def _coalesced_beam_positions(values: list[float], tolerance: float, beam_width: float) -> tuple[float, ...]:
-    """Choose non-overlapping beam centres for nearby support-face centres.
+def _coalesced_beam_positions(
+    values: list[float], tolerance: float, beam_width: float,
+    extents: list[tuple[float, float]] | None = None,
+) -> tuple[float, ...]:
+    """Maximise covered support faces, then favour evenly distributed beams.
 
-    Faces sharing a coordinate (within the STEP tolerance) represent several
-    feet that one beam can carry.  If two candidate beams would overlap, keep
-    the one carrying more feet.  With equal coverage the later candidate is
-    farther from the already accepted beam on its left, which leaves the more
-    useful clear span for subsequent beams.
+    Candidates remain centred on actual support coordinates.  Projected face
+    intervals determine contact; absent mesh data, only a support centre can
+    establish contact.  Dynamic programming counts each face once, even if
+    a broad face overlaps several non-intersecting beams.
     """
     if not values:
         return ()
-    values.sort()
-    candidates: list[tuple[float, int]] = []
-    cluster: list[float] = [values[0]]
-    for value in values[1:]:
-        if value - cluster[-1] <= tolerance:
-            cluster.append(value)
-        else:
-            candidates.append((sum(cluster) / len(cluster), len(cluster)))
-            cluster = [value]
-    candidates.append((sum(cluster) / len(cluster), len(cluster)))
-
-    # Production coordinates are whole millimetres.  Merge candidates that
-    # collapse to the same manufactured centre before resolving collisions.
-    snapped: list[tuple[float, int]] = []
-    for position, coverage in candidates:
-        centre = float(math.floor(position + 0.5))
-        if snapped and centre == snapped[-1][0]:
-            previous_centre, previous_coverage = snapped[-1]
-            snapped[-1] = (previous_centre, previous_coverage + coverage)
-        else:
-            snapped.append((centre, coverage))
-
-    selected: list[tuple[float, int]] = []
-    for candidate in snapped:
-        if not selected or candidate[0] - selected[-1][0] >= beam_width - tolerance:
-            selected.append(candidate)
-            continue
-        previous = selected[-1]
-        # In a tie replace the right candidate: it maximises the distance from
-        # the preceding accepted beam and avoids arbitrary result changes.
-        if candidate[1] >= previous[1]:
-            selected[-1] = candidate
-    return tuple(position for position, _coverage in selected)
+    candidates = sorted(set(values))
+    intervals = extents if extents is not None else [(value, value) for value in values]
+    contact_epsilon = min(tolerance, 1e-7)
+    coverage = [sum(1 << i for i, (low, high) in enumerate(intervals)
+                    if low < center + beam_width / 2 - contact_epsilon
+                    and high > center - beam_width / 2 + contact_epsilon)
+                for center in candidates]
+    # For interval-shaped projections a face covered by two selected beams
+    # also covers every candidate between them, so the previous mask suffices.
+    best: list[tuple[int, float, tuple[float, ...]]] = []
+    for i, center in enumerate(candidates):
+        current = (coverage[i].bit_count(), -(center - candidates[0]) ** 2, (center,))
+        for j in range(i):
+            if center - candidates[j] < beam_width - 1e-7:
+                continue
+            previous = best[j]
+            choice = (previous[0] + (coverage[i] & ~coverage[j]).bit_count(),
+                      previous[1] - (center - candidates[j]) ** 2, (*previous[2], center))
+            if choice[:2] > current[:2]:
+                current = choice
+        best.append(current)
+    winner = max(best, key=lambda item: (item[0], item[1] - (candidates[-1] - item[2][-1]) ** 2,
+                                         tuple(-value for value in item[2])))
+    return winner[2]
 
 
 def pallet_inputs_from_supports(
@@ -470,7 +556,8 @@ def pallet_inputs_from_supports(
     rounding_step: int,
     reference_support_index: int | None = None,
     pallet_height: float | None = None,
-) -> tuple[DirectionInput, DirectionInput, pv.PolyData, pv.PolyData]:
+    return_placement_matrix: bool = False,
+) -> tuple[DirectionInput, DirectionInput, pv.PolyData, pv.PolyData] | tuple[DirectionInput, DirectionInput, np.ndarray]:
     """Create editable pallet inputs and place the machine on its support plane.
 
     Each unique support X/Y coordinate receives a cross/longitudinal beam; edge
@@ -483,8 +570,13 @@ def pallet_inputs_from_supports(
     if reference.point is None:
         raise ValueError("У выбранной опоры нет координаты точки.")
     frame = _support_frame(model, reference.index)
-    local_mesh = _support_frame_mesh(model.mesh, frame)
-    local_edges = _support_frame_mesh(model.edges, frame)
+    origin, x_axis, y_axis, z_axis = frame
+    relative_mesh_points = np.asarray(model.mesh.points) - origin
+    local_mesh_points = np.column_stack((
+        relative_mesh_points @ x_axis,
+        relative_mesh_points @ y_axis,
+        relative_mesh_points @ z_axis,
+    ))
     local_points = {
         face.index: np.array((
             support_axis_coordinate(model, reference.index, face.point, 0),
@@ -493,7 +585,8 @@ def pallet_inputs_from_supports(
         ))
         for face in supports if face.point is not None
     }
-    xmin, xmax, ymin, ymax, _zmin, _zmax = local_mesh.bounds
+    xmin, ymin, _zmin = local_mesh_points.min(axis=0)
+    xmax, ymax, _zmax = local_mesh_points.max(axis=0)
     machine_length, machine_width = xmax - xmin, ymax - ymin
     if machine_length <= 0 or machine_width <= 0:
         raise ValueError("STEP-модель не имеет конечных габаритов в плоскости поддона.")
@@ -502,13 +595,29 @@ def pallet_inputs_from_supports(
     margin_x_end = max(length_margin_end, 2 * length_beam_width)
     margin_y_start = max(width_margin_start, 2 * width_beam_width)
     margin_y_end = max(width_margin_end, 2 * width_beam_width)
+    def face_extents(axis: np.ndarray) -> list[tuple[float, float]]:
+        face_ids = model.mesh.cell_data.get("step_face_index")
+        bounds = []
+        for face in supports:
+            if face.index not in local_points:
+                continue
+            indices = np.flatnonzero(face_ids == face.index) if face_ids is not None else ()
+            points = model.mesh.extract_cells(indices).points if len(indices) else ()
+            if len(points):
+                projected = (np.asarray(points) - origin) @ axis
+                bounds.append((float(projected.min()), float(projected.max())))
+            else:
+                coordinate = float(np.dot(face.point - origin, axis))
+                bounds.append((coordinate, coordinate))
+        return bounds
+
     support_x = _coalesced_beam_positions(
         [float(local_points[face.index][0]) for face in supports if face.index in local_points],
-        tolerance, length_beam_width,
+        tolerance, length_beam_width, face_extents(x_axis),
     )
     support_y = _coalesced_beam_positions(
         [float(local_points[face.index][1]) for face in supports if face.index in local_points],
-        tolerance, width_beam_width,
+        tolerance, width_beam_width, face_extents(y_axis),
     )
     if not support_x or not support_y:
         raise ValueError("Не удалось определить координаты опор.")
@@ -552,31 +661,35 @@ def pallet_inputs_from_supports(
     width_input = direction(
         y_relative, y_first, y_last, width_beam_height, width_beam_width, margin_y_start, margin_y_end
     )
-    raw_width = width_input.first_edge_to_support + sum(width_input.support_distances) + width_input.last_support_to_edge + margin_y_start + margin_y_end
-    pallet_width = (
-        (round_to_fifty(raw_width) if rounding_step == 50 else round_up_to_five(raw_width))
-        if round_pallet_size else raw_width
-    )
-
     # A regular two-layer pallet uses the sum of both beam heights.  Callers
     # building a custom layer stack may supply its actual bearing height.
     bearing_height = pallet_height if pallet_height is not None else length_beam_height + width_beam_height
     if bearing_height <= 0:
         raise ValueError("Высота поддона должна быть больше нуля.")
 
+    # The pallet calculator uses its outer corner as (0, 0).  Anchor the
+    # selected support grid to those calculated beam centres directly.  This
+    # keeps the CAD model and pallet in one coordinate system even when the
+    # source model contains fractional coordinates.
+    x_translation = margin_x_start + x_first - support_x[0]
+    y_translation = margin_y_start + y_first - support_y[0]
+    placement_matrix = np.array((
+        (x_axis[0], x_axis[1], x_axis[2], -float(np.dot(origin, x_axis)) + x_translation),
+        (y_axis[0], y_axis[1], y_axis[2], -float(np.dot(origin, y_axis)) + y_translation),
+        (z_axis[0], z_axis[1], z_axis[2], -float(np.dot(origin, z_axis)) + bearing_height),
+        (0.0, 0.0, 0.0, 1.0),
+    ), dtype=float)
+    if return_placement_matrix:
+        return length_input, width_input, placement_matrix
+
     def place(source: pv.PolyData) -> pv.PolyData:
         transformed = source.copy(deep=True)
-        points = transformed.points.copy()
-        points[:, 0] = points[:, 0] - xmin + margin_x_start
-        # PalletView mirrors the pallet's Y coordinate for its technical-drawing
-        # orientation, so mirror the imported machine in the same display space.
-        points[:, 1] = pallet_width - (points[:, 1] - ymin + margin_y_start)
-        points[:, 2] = points[:, 2] + bearing_height
-        transformed.points = points
+        points = np.asarray(source.points)
+        transformed.points = points @ placement_matrix[:3, :3].T + placement_matrix[:3, 3]
         return transformed
     return (
         length_input,
         width_input,
-        place(local_mesh),
-        place(local_edges),
+        place(model.mesh),
+        place(model.edges),
     )
