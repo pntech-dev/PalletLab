@@ -1179,5 +1179,6 @@ def run_web_application() -> None:
         maximized=True,
     )
     api.attach_window(window)
-    webview.start()
+    bundle_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
+    webview.start(icon=str(bundle_root / "icon.ico"))
     api._settings.finish_recovery_session()

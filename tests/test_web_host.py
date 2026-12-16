@@ -772,15 +772,21 @@ def test_web_host_clears_recovery_only_after_normal_exit(monkeypatch, tmp_path) 
         def attach_window(self, _window):
             pass
 
-    fake_webview = SimpleNamespace(create_window=lambda *_args, **_kwargs: object(), start=lambda: None)
+    start_options = {}
+    fake_webview = SimpleNamespace(
+        create_window=lambda *_args, **_kwargs: object(),
+        start=lambda **kwargs: start_options.update(kwargs),
+    )
     monkeypatch.setattr(web_host, "WebApplicationApi", FakeApi)
     monkeypatch.setattr(web_host, "frontend_entrypoint", lambda: tmp_path / "index.html")
     monkeypatch.setitem(sys.modules, "webview", fake_webview)
     web_host.run_web_application()
     assert events == ["clean"]
+    assert Path(start_options["icon"]).name == "icon.ico"
+    assert Path(start_options["icon"]).is_file()
 
     events.clear()
-    def crash():
+    def crash(**_kwargs):
         raise RuntimeError("webview failed")
     fake_webview.start = crash
     with pytest.raises(RuntimeError, match="webview failed"):
