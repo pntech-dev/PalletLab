@@ -1738,6 +1738,14 @@ export function SettingsDialog({
                                         </div>
                                     </section>
                                     <section className="settings-group">
+                                        <h4>Лицензия и исходный код</h4>
+                                        <p>© 2026 Pavel Pashkovich (pntech). PalletLab распространяется по GPL версии 3 без гарантии. Вы можете изменять и распространять программу на условиях лицензии.</p>
+                                        <p>Текст лицензии находится в файле _internal/LICENSE в папке приложения. Исходный код и скрипты сборки доступны на странице соответствующего релиза.</p>
+                                        <Button variant="secondary" onClick={() => void contactAction("repository", version ? `https://github.com/pntech-dev/PalletLab/releases/tag/v${encodeURIComponent(version)}` : "https://github.com/pntech-dev/PalletLab/releases")}>
+                                            Исходный код релиза
+                                        </Button>
+                                    </section>
+                                    <section className="settings-group">
                                         <h4>Ссылки и связь с разработчиком</h4>
                                         <div className="settings-contacts">
                                             <div className="settings-contact">

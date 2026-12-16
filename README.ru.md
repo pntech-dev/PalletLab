@@ -8,6 +8,7 @@
 ![Платформа](https://img.shields.io/badge/платформа-Windows-0078D4)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![Интерфейс](https://img.shields.io/badge/React-TypeScript-149ECA?logo=react&logoColor=white)
+[![Лицензия: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 
 PalletLab помогает рассчитать многослойный поддон, отредактировать его в 3D и подготовить модели и чертежи для SolidWorks или КОМПАС-3D. Поддон можно построить вручную либо по опорам импортированной модели оборудования.
 
@@ -181,3 +182,9 @@ docs/                     ограничения и инструкции по п
 ```
 
 Версия задаётся в корневом файле [`VERSION`](VERSION). Изменения в `dev` запускают автоматические проверки; при публикации через `main` workflow собирает дистрибутив и создаёт GitHub Release, если соответствующего тега ещё нет. Суффикс `-beta` обозначает предварительный релиз. Сценарии проверок описаны в [инструкции](docs/TESTING.ru.md) и [проверке CAD](docs/CAD_CHECKS.ru.md).
+
+## Лицензия
+
+Copyright © 2026 Pavel Pashkovich (pntech).
+
+PalletLab распространяется на условиях [GNU General Public License версии 3](LICENSE) (GPL-3.0-only). На сторонние зависимости распространяются их собственные лицензии.

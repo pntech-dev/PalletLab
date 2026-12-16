@@ -8,6 +8,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![Frontend](https://img.shields.io/badge/React-TypeScript-149ECA?logo=react&logoColor=white)
+[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 
 PalletLab is a Windows application for calculating multilayer wooden pallets, editing them in 3D, and creating models and drawings in SolidWorks or KOMPAS-3D. Design a pallet manually or build it around the supports of an imported equipment model.
 
@@ -185,3 +186,9 @@ docs/                      known limitations and testing instructions
 ```
 
 The version is defined in [`VERSION`](VERSION). Pushes to `dev` run automated checks; the workflow on `main` builds the distribution and creates a GitHub Release if the version tag has not already been released. The `-beta` suffix marks a prerelease. See the [testing guide](docs/TESTING.en.md) and [CAD checks](docs/CAD_CHECKS.en.md).
+
+## License
+
+Copyright © 2026 Pavel Pashkovich (pntech).
+
+PalletLab is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). Third-party dependencies are subject to their own licenses.
