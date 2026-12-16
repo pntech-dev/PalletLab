@@ -13,7 +13,7 @@ from pathlib import Path
 
 HELPER_DIR = Path("build/SolidWorksDrawingHelper")
 if not (HELPER_DIR / "SolidWorksDrawingHelper.exe").is_file():
-    raise SystemExit("Build SolidWorksDrawingHelper before packaging; see docs/CAD_CHECKS.md")
+    raise SystemExit("Build SolidWorksDrawingHelper before packaging; see docs/CAD_CHECKS.en.md")
 
 # Portable debug symbols are build artifacts and are not needed to run the
 # helper. Filter them even when a developer reuses a previous publish folder.

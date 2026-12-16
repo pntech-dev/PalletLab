@@ -182,10 +182,15 @@ jobs:
           $arguments = @(
             'release', 'create', $env:TAG,
             '--repo', '${{ github.repository }}',
-            '--title', "PalletLab $env:VERSION",
-            '--generate-notes',
-            $env:UPDATE_PATH, $env:CHECKSUM_PATH, $env:PORTABLE_PATH, $env:SETUP_PATH
+            '--title', "PalletLab $env:VERSION"
           )
+          $notesPath = ".github/release-notes/$env:VERSION.md"
+          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+            $arguments += @('--notes-file', $notesPath)
+          } else {
+            $arguments += '--generate-notes'
+          }
+          $arguments += @($env:UPDATE_PATH, $env:CHECKSUM_PATH, $env:PORTABLE_PATH, $env:SETUP_PATH)
           if ($env:PRERELEASE -eq 'true') {
             $arguments += '--prerelease'
           }

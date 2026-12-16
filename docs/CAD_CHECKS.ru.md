@@ -1,7 +1,9 @@
 # Проверка CAD-экспорта
 
+[English](CAD_CHECKS.en.md) | **Русский**
+
 Инструкция для проверки импорта, экспорта и чертежей на конкретной сборке.
-Известные ограничения перечислены в [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+Известные ограничения перечислены в [KNOWN_LIMITATIONS.ru.md](KNOWN_LIMITATIONS.ru.md).
 
 ## Подготовка
 

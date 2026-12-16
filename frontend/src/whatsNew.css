@@ -8,8 +8,8 @@ button.ui-button.whats-new-close { flex: none; width: 36px; height: 36px; min-wi
 .whats-new-slide.is-before { transform: translateX(-14px); }
 .whats-new-slide.is-after { transform: translateX(14px); }
 .whats-new-slide.is-active { opacity: 1; visibility: visible; transform: translateX(0); transition: opacity 360ms linear(0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399, 0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738, 0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1) 40ms, transform 497ms linear(0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399, 0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738, 0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1), visibility 0s; }
-.whats-new-visual { display: grid; place-items: center; height: 256px; flex: none; overflow: hidden; border-radius: var(--radius-panel); background: var(--color-neutral-200); }
-.whats-new-visual > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.whats-new-visual { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: 256px; flex: none; overflow: hidden; border-radius: var(--radius-panel); background: var(--color-neutral-200); }
+.whats-new-visual > img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; object-position: center; }
 .whats-new-placeholder { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-4); color: var(--color-neutral-500); font-size: 12px; text-align: center; }
 .whats-new-content { display: grid; gap: var(--space-2); }
 .whats-new-content-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
