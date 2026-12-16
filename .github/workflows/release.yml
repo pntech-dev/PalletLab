@@ -149,6 +149,16 @@ jobs:
         run: |
           $updateName = "PalletLab-$env:VERSION-update.zip"
           $updatePath = Join-Path $PWD $updateName
+          $sourcePath = Join-Path $PWD "PalletLab-$env:VERSION-source.zip"
+          & git show-ref --verify --quiet "refs/tags/v$env:VERSION"
+          if ($LASTEXITCODE -eq 0) {
+            $tagCommit = & git rev-list -n 1 "refs/tags/v$env:VERSION"
+            if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+              throw "The version tag points to a different commit; refusing to publish mismatched sources."
+            }
+          }
+          git archive --format=zip --output="$sourcePath" $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "dist\PalletLab", "dist\PalletLabUpdater" -DestinationPath $updatePath -CompressionLevel Optimal
           Compress-Archive -Path "dist\PalletLab" -DestinationPath "PalletLab-$env:VERSION-Portable.zip" -CompressionLevel Optimal
           $hash = (Get-FileHash -Path $updatePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -165,6 +175,7 @@ jobs:
           "checksum_path=$updatePath.sha256" >> $env:GITHUB_OUTPUT
           "portable_path=$PWD\PalletLab-$env:VERSION-Portable.zip" >> $env:GITHUB_OUTPUT
           "setup_path=$setupPath" >> $env:GITHUB_OUTPUT
+          "source_path=$sourcePath" >> $env:GITHUB_OUTPUT
 
       - name: Create GitHub release
         if: github.ref == 'refs/heads/main' && steps.existing_release.outputs.exists == 'false'
@@ -178,11 +189,12 @@ jobs:
           CHECKSUM_PATH: ${{ steps.package.outputs.checksum_path }}
           PORTABLE_PATH: ${{ steps.package.outputs.portable_path }}
           SETUP_PATH: ${{ steps.package.outputs.setup_path }}
+          SOURCE_PATH: ${{ steps.package.outputs.source_path }}
         run: |
           $arguments = @(
             'release', 'create', $env:TAG,
             '--repo', '${{ github.repository }}',
-            '--title', "PalletLab $env:VERSION"
+            '--title', "PalletLab $env:VERSION", '--target', $env:GITHUB_SHA
           )
           $notesPath = ".github/release-notes/$env:VERSION.md"
           if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
@@ -190,7 +202,7 @@ jobs:
           } else {
             $arguments += '--generate-notes'
           }
-          $arguments += @($env:UPDATE_PATH, $env:CHECKSUM_PATH, $env:PORTABLE_PATH, $env:SETUP_PATH)
+          $arguments += @($env:UPDATE_PATH, $env:CHECKSUM_PATH, $env:PORTABLE_PATH, $env:SETUP_PATH, $env:SOURCE_PATH)
           if ($env:PRERELEASE -eq 'true') {
             $arguments += '--prerelease'
           }

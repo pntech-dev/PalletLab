@@ -22,6 +22,9 @@ def main() -> int:
     required = {
         "PalletLab/PalletLab.exe",
         "PalletLab/_internal/VERSION",
+        "PalletLab/_internal/LICENSE",
+        "PalletLab/_internal/DISTRIBUTION_NOTICES.md",
+        "PalletLab/_internal/THIRD_PARTY_NOTICES.txt",
         "PalletLab/_internal/frontend/dist/index.html",
         "PalletLab/_internal/tools/SolidWorksDrawingHelper/SolidWorksDrawingHelper.exe",
     }
@@ -31,6 +34,9 @@ def main() -> int:
             raise RuntimeError("The update archive contains debug symbol files")
         missing = (required | {
             "PalletLabUpdater/PalletLabUpdater.exe",
+            "PalletLabUpdater/_internal/LICENSE",
+            "PalletLabUpdater/_internal/DISTRIBUTION_NOTICES.md",
+            "PalletLabUpdater/_internal/THIRD_PARTY_NOTICES.txt",
             "PalletLabUpdater/_internal/palletlab/ui/assets/update-close.svg",
         }) - names
         if missing or archive.testzip():

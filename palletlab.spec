@@ -10,6 +10,9 @@ application start.
 APP_NAME = "PalletLab"
 
 from pathlib import Path
+from runpy import run_path
+
+THIRD_PARTY_NOTICES = run_path("tools/collect_third_party_notices.py")["generate"]()
 
 HELPER_DIR = Path("build/SolidWorksDrawingHelper")
 if not (HELPER_DIR / "SolidWorksDrawingHelper.exe").is_file():
@@ -61,6 +64,9 @@ a = Analysis(
     binaries=[],
     datas=[
         ("VERSION", "."),
+        ("LICENSE", "."),
+        ("docs/DISTRIBUTION_NOTICES.md", "."),
+        (str(THIRD_PARTY_NOTICES), "."),
         ("icon.ico", "."),
         ("frontend/dist", "frontend/dist"),
     ] + HELPER_FILES,
