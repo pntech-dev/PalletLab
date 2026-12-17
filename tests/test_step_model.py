@@ -1,7 +1,14 @@
 from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import pyvista as pv
+import pytest
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+import palletlab.importers.step_model as step_model
 
 from palletlab.importers.step_model import (
     ImportedStepModel,
@@ -22,6 +29,159 @@ def _model(*faces: StepFace) -> ImportedStepModel:
     return ImportedStepModel(
         pv.Cube(bounds=(0, 1000, 0, 500, 0, 400)), pv.PolyData(), tuple(faces), 0.01, Path("machine.step")
     )
+
+
+def test_step_import_reports_transfer_and_reuses_cache(tmp_path, monkeypatch):
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    stages = []
+    stage_details = {}
+    progress = []
+
+    def record_stage(stage, **details):
+        stages.append(stage)
+        stage_details[stage] = details
+
+    model = step_model.load_step_model(
+        source,
+        progress=lambda percent, message: progress.append((percent, message)),
+        diagnostics=record_stage,
+    )
+
+    assert model.mesh.n_cells > 0
+    assert stages.index("step-read-start") < stages.index("step-file-read-complete")
+    assert stages.index("step-file-read-complete") < stages.index("step-transfer-start")
+    assert stages.index("step-transfer-start") < stages.index("step-transfer-complete")
+    assert stage_details["face-triangles-collected"]["missingFaceCount"] == 0
+    assert any("Преобразуем геометрию STEP" in message for _, message in progress)
+    stages.clear()
+    cached = step_model.load_step_model(source, diagnostics=lambda stage, **_details: stages.append(stage))
+    assert cached.mesh.n_cells == model.mesh.n_cells
+    assert stages == ["vtk-cache-load"]
+
+
+def test_step_import_retries_faces_without_a_mesh(tmp_path, monkeypatch):
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    real_mesher = step_model.BRepMesh_IncrementalMesh
+    calls = 0
+
+    class EmptyMesh:
+        def Perform(self):
+            pass
+
+    def miss_initial_mesh(*args):
+        nonlocal calls
+        calls += 1
+        return EmptyMesh() if calls == 1 else real_mesher(*args)
+
+    monkeypatch.setattr(step_model, "BRepMesh_IncrementalMesh", miss_initial_mesh)
+    details = {}
+    model = step_model.load_step_model(source, diagnostics=lambda stage, **kw: details.update({stage: kw}))
+
+    assert len(model.faces) == 6
+    assert details["face-triangles-collected"]["recoveredFaceCount"] == 6
+    assert details["face-triangles-collected"]["missingFaceCount"] == 0
+
+
+def test_fast_step_scan_keeps_simple_geometry(tmp_path, monkeypatch):
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    monkeypatch.setattr(step_model, "VERY_LARGE_STEP_BYTES", 1)
+    stages = {}
+    model = step_model.load_step_model(source, diagnostics=lambda stage, **kw: stages.update({stage: kw}))
+    assert stages["step-complex-faces-omitted"]["faceDefinitions"] == 0
+    assert model.omitted_face_definitions == 0
+    assert len(model.faces) == 6
+
+
+def test_fast_step_scan_failure_reloads_original_source(tmp_path, monkeypatch):
+    import palletlab.importers.step_fast as step_fast
+
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    monkeypatch.setattr(step_model, "VERY_LARGE_STEP_BYTES", 1)
+
+    def fail(_reader):
+        raise RuntimeError("scan failed")
+
+    monkeypatch.setattr(step_fast, "omit_expensive_faces", fail)
+    stages = {}
+    model = step_model.load_step_model(source, diagnostics=lambda stage, **kw: stages.update({stage: kw}))
+    assert stages["step-fast-fallback"]["error"] == "scan failed"
+    assert model.omitted_face_definitions == 0
+    assert len(model.faces) == 6
+
+
+def test_step_import_caches_missing_face_count(tmp_path, monkeypatch):
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    real_triangles = step_model._face_triangles
+    calls = 0
+
+    def missing_first_face(face):
+        nonlocal calls
+        calls += 1
+        return None if calls <= 2 else real_triangles(face)
+
+    monkeypatch.setattr(step_model, "_face_triangles", missing_first_face)
+    stages, progress = {}, []
+    model = step_model.load_step_model(
+        source,
+        diagnostics=lambda stage, **details: stages.update({stage: details}),
+        progress=lambda percent, message: progress.append((percent, message)),
+    )
+
+    assert len(model.faces) == 5
+    assert model.missing_face_count == 1
+    assert stages["vtk-cache-written"]["missingFaceCount"] == 1
+    cached = load_cached_step_model(source)
+    assert cached is not None
+    assert cached.missing_face_count == 1
+    assert len(cached.faces) == 5
+    assert step_model.cached_face_counts(source) == (1, 0)
+    _save_cached_model(replace(model, omitted_face_definitions=2))
+    assert step_model.cached_face_counts(source) == (1, 2)
+    assert load_cached_step_model(source).omitted_face_definitions == 2
+    source.write_text("changed STEP file", encoding="utf-8")
+    assert step_model.cached_face_counts(source) is None
+
+
+def test_step_import_rejects_source_changed_during_import(tmp_path, monkeypatch):
+    source = tmp_path / "box.step"
+    writer = STEPControl_Writer()
+    assert writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    monkeypatch.setattr(step_model, "cache_directory", lambda: tmp_path)
+    real_triangles = step_model._face_triangles
+    changed = False
+
+    def modify_source_once(face):
+        nonlocal changed
+        if not changed:
+            source.write_text("source changed while importing", encoding="utf-8")
+            changed = True
+        return real_triangles(face)
+
+    monkeypatch.setattr(step_model, "_face_triangles", modify_source_once)
+    with pytest.raises(ValueError, match="изменился во время импорта"):
+        step_model.load_step_model(source)
+    assert not list(tmp_path.glob("step-view-*.npz"))
 
 
 def test_surface_centroid_is_area_weighted_not_a_plane_origin():

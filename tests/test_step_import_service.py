@@ -37,10 +37,13 @@ def test_step_import_uses_existing_web_asset_without_starting_a_worker(tmp_path,
     asset = tmp_path / "model.bin"
     asset.write_bytes(b"PLSTEP01")
     monkeypatch.setattr("palletlab.application.step_import_service._cached_web_asset", lambda _path: asset)
+    monkeypatch.setattr("palletlab.importers.step_model.cached_face_counts", lambda _path: (3, 2))
 
     response = StepImportService().start(source)
 
     assert response["state"] == "completed"
+    assert "3" in response["warnings"][0]
+    assert "2" in response["warnings"][0]
     assert response["progress"] == 100
     assert response["label"] == "Модель загружена из кэша."
 
@@ -288,6 +291,7 @@ def test_step_asset_keeps_triangle_to_cad_face_mapping(tmp_path, monkeypatch):
         source_path = tmp_path / "model.step"
 
     Model.source_path.write_text("STEP", encoding="utf-8")
+    monkeypatch.setattr("palletlab.importers.step_model._cache_path", lambda _path: Model.source_path)
     asset = _write_model_asset(Model())
     raw = Path(asset["path"]).read_bytes()
     header_length = int.from_bytes(raw[8:12], "little")

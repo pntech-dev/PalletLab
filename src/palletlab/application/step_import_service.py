@@ -61,6 +61,14 @@ class StepImportService:
         # Native SolidWorks configurations can change in an open session without
         # changing the file timestamp, so refresh them at each import.
         cached_asset = None if path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"} else _cached_web_asset(path)
+        cached_warning = None
+        if cached_asset is not None:
+            from palletlab.importers.step_model import cached_face_counts, missing_faces_warning
+            counts = cached_face_counts(path)
+            if counts is None:
+                cached_asset = None
+            elif any(counts):
+                cached_warning = missing_faces_warning(*counts)
         with self._lock:
             self._operations[operation_id] = {
                 "ok": True,
@@ -71,6 +79,7 @@ class StepImportService:
                 "path": str(path),
                 "sourceSize": source_stat.st_size,
                 "sourceModifiedNs": source_stat.st_mtime_ns,
+                "warnings": [cached_warning] if cached_warning else [],
             }
         if cached_asset is not None:
             LOGGER.info("step.import.cached operation=%s asset=%s", operation_id, json.dumps(_asset_diagnostics(cached_asset)))
@@ -544,14 +553,15 @@ def _web_asset_path(source_path: Path) -> Path:
 
 def _cached_web_asset(source_path: Path) -> Path | None:
     try:
+        from palletlab.importers.step_model import _cache_path
         if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"}:
-            from palletlab.importers.step_model import _cache_path, native_cache_configuration
+            from palletlab.importers.step_model import native_cache_configuration
             if native_cache_configuration(source_path) is None:
                 return None
         path = _web_asset_path(source_path)
         if not path.is_file():
             return None
-        if source_path.suffix.lower() in {".sldprt", ".sldasm", ".a3d", ".m3d"} and path.stat().st_mtime_ns < _cache_path(source_path).stat().st_mtime_ns:
+        if path.stat().st_mtime_ns < _cache_path(source_path).stat().st_mtime_ns:
             return None
         with path.open("rb") as stream:
             magic = stream.read(8)

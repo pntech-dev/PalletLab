@@ -43,7 +43,7 @@ def main(path: str) -> int:
                     json.dumps(trace.report()["points"][-1], ensure_ascii=False))
 
     try:
-        from palletlab.importers.step_model import load_cached_step_model, load_step_model
+        from palletlab.importers.step_model import load_cached_step_model, load_step_model, missing_faces_warning
 
         checkpoint("worker-start", sourceBytes=Path(path).stat().st_size)
         _emit("stage", name="start")
@@ -97,6 +97,8 @@ def main(path: str) -> int:
                 ))
         else:
             model = load_step_model(path, progress, diagnostics=diagnostics)
+            if model.missing_face_count or model.omitted_face_definitions:
+                _emit("warning", message=missing_faces_warning(model.missing_face_count, model.omitted_face_definitions))
         checkpoint("tessellation-and-cache", faceCount=len(model.faces), bounds=list(model.mesh.bounds),
                    **geometry_footprint(model.mesh, model.edges))
         _emit("stage", name="cache-ready")

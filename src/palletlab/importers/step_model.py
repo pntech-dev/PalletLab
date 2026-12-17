@@ -21,6 +21,7 @@ try:
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
     from OCP.Bnd import Bnd_Box
     from OCP.GeomAbs import GeomAbs_Plane
     from OCP.IFSelect import IFSelect_RetDone
@@ -40,7 +41,7 @@ REFERENCE_RGB = np.array((255, 176, 26), dtype=np.uint8)
 SUPPORT_RGB = np.array((230, 41, 51), dtype=np.uint8)
 PARALLEL_COSINE = math.cos(math.radians(0.5))
 HORIZONTAL_COSINE = math.cos(math.radians(2.0))
-CACHE_VERSION = 6
+CACHE_VERSION = 10
 NATIVE_GEOMETRY_VERSION = 2
 CACHE_MAX_FILES = 32
 CACHE_MAX_BYTES = 5_000_000_000
@@ -69,6 +70,8 @@ class ImportedStepModel:
     dependencies: tuple[tuple[str, int, int], ...] = ()
     configuration: str | None = None
     visual_only_components: tuple[str, ...] = ()
+    missing_face_count: int = 0
+    omitted_face_definitions: int = 0
 
 
 def _dependencies_current(dependencies) -> bool:
@@ -176,8 +179,12 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
             edges = pv.PolyData(np.asarray(cached["edge_points"]), lines=np.asarray(cached["edge_cells"]))
             diagonal = float(np.linalg.norm((mesh.bounds[1] - mesh.bounds[0], mesh.bounds[3] - mesh.bounds[2], mesh.bounds[5] - mesh.bounds[4])))
             visual_only = tuple(json.loads(str(cached["visual_only_components"]))) if "visual_only_components" in cached else ()
+            missing_faces = int(cached["missing_face_count"])
+            omitted_faces = int(cached["omitted_face_definitions"])
+            if missing_faces < 0 or omitted_faces < 0:
+                raise ValueError("Invalid missing face count")
             return ImportedStepModel(mesh, edges, faces, max(diagonal * 1e-6, 1e-9), source_path, dependencies,
-                                     configuration, visual_only)
+                                     configuration, visual_only, missing_faces, omitted_faces)
     except Exception:  # Cache data is untrusted and can be interrupted/corrupt.
         _discard_cache(path)
         return None
@@ -186,6 +193,33 @@ def _load_cached_model(source_path: Path) -> ImportedStepModel | None:
 def load_cached_step_model(filename: str | Path) -> ImportedStepModel | None:
     """Load a completed cache without opening OpenCascade or tessellating again."""
     return _load_cached_model(Path(filename).expanduser().resolve())
+
+
+def cached_face_counts(filename: str | Path) -> tuple[int, int] | None:
+    """Read cache completeness without loading the potentially large mesh."""
+    source = Path(filename).expanduser().resolve()
+    try:
+        stat = source.stat()
+        with np.load(_cache_path(source), allow_pickle=False) as cached:
+            if (int(cached["cache_version"]) != CACHE_VERSION
+                    or str(cached["source_path"]) != str(source)
+                    or int(cached["source_size"]) != stat.st_size
+                    or int(cached["source_mtime_ns"]) != stat.st_mtime_ns):
+                return None
+            count = int(cached["missing_face_count"])
+            omitted = int(cached["omitted_face_definitions"])
+            return (count, omitted) if count >= 0 and omitted >= 0 else None
+    except Exception:  # Cache files may be truncated or corrupted.
+        return None
+
+
+def missing_faces_warning(count: int, omitted: int = 0) -> str:
+    detail = f"Не удалось отобразить граней: {count}. " if count else ""
+    if omitted:
+        detail += f"Для ускорения пропущено определений сложных граней: {omitted}; они могут встречаться в нескольких компонентах. "
+    return (detail +
+            "Модель может выглядеть некорректно, а некоторые опоры могут быть недоступны. "
+            "Проверьте модель и расположение опор перед построением поддона.")
 
 
 def native_cache_configuration(filename: str | Path) -> str | None:
@@ -229,6 +263,8 @@ def _save_cached_model(model: ImportedStepModel) -> None:
             dependencies=json.dumps(model.dependencies),
             configuration=model.configuration or "",
             visual_only_components=json.dumps(model.visual_only_components),
+            missing_face_count=np.int64(model.missing_face_count),
+            omitted_face_definitions=np.int64(model.omitted_face_definitions),
             points=model.mesh.points, cells=model.mesh.faces,
             edge_points=model.edges.points, edge_cells=model.edges.lines,
             cell_face_indices=model.mesh.cell_data["step_face_index"],
@@ -304,15 +340,21 @@ def _shape_diagonal(shape) -> float:
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
     if not box.IsVoid():
-        xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
-        diagonal = float(np.linalg.norm((xmax - xmin, ymax - ymin, zmax - zmin)))
+        minimum_corner = box.CornerMin()
+        maximum_corner = box.CornerMax()
+        diagonal = float(np.linalg.norm((
+            maximum_corner.X() - minimum_corner.X(),
+            maximum_corner.Y() - minimum_corner.Y(),
+            maximum_corner.Z() - minimum_corner.Z(),
+        )))
         if math.isfinite(diagonal) and 1e-9 < diagonal < 1e12:
             return diagonal
     minimum = np.full(3, np.inf)
     maximum = np.full(3, -np.inf)
     explorer = TopExp_Explorer(shape, TopAbs_VERTEX)
+    cast_vertex = getattr(TopoDS, "Vertex_s", None) or TopoDS.Vertex
     while explorer.More():
-        vertex = TopoDS.Vertex_s(explorer.Current())
+        vertex = cast_vertex(explorer.Current())
         point = BRep_Tool.Pnt_s(vertex).Transformed(vertex.Location().Transformation())
         coordinates = np.array((point.X(), point.Y(), point.Z()), dtype=float)
         minimum = np.minimum(minimum, coordinates)
@@ -342,6 +384,7 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
         raise ValueError("Выберите STEP-модель с расширением .step или .stp.")
     if not source_path.is_file():
         raise ValueError(f"Файл не найден: {source_path}")
+    original_stat = source_path.stat()
     if progress:
         progress(2, "Проверяем кэш модели…")
     cached = _load_cached_model(source_path)
@@ -358,7 +401,31 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
     reader = STEPControl_Reader()
     if reader.ReadFile(str(source_path)) != IFSelect_RetDone:
         raise ValueError(f"OpenCascade не смог прочитать STEP-файл: {source_path}")
+    omitted_faces = 0
+    if source_path.stat().st_size >= VERY_LARGE_STEP_BYTES:
+        if progress:
+            progress(6, "Проверяем сложные грани STEP…")
+        from palletlab.importers.step_fast import omit_expensive_faces
+        try:
+            omitted_faces = omit_expensive_faces(reader)
+        except Exception as error:
+            # The entity graph may already be modified. Discard it completely
+            # before falling back to the normal STEP reader.
+            if diagnostics:
+                diagnostics("step-fast-fallback", error=str(error))
+            reader = STEPControl_Reader()
+            if reader.ReadFile(str(source_path)) != IFSelect_RetDone:
+                raise ValueError(f"OpenCascade не смог повторно прочитать STEP-файл: {source_path}") from error
+        if diagnostics:
+            diagnostics("step-complex-faces-omitted", faceDefinitions=omitted_faces)
+    if diagnostics:
+        diagnostics("step-file-read-complete")
+        diagnostics("step-transfer-start")
+    if progress:
+        progress(7, "Преобразуем геометрию STEP… \n Для сложных моделей это может занять время.")
     reader.TransferRoots()
+    if diagnostics:
+        diagnostics("step-transfer-complete")
     shape = reader.OneShape()
     if shape.IsNull():
         raise ValueError("STEP-файл прочитан, но не содержит геометрии.")
@@ -384,15 +451,33 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
     face_index_blocks: list[np.ndarray] = []
     point_offset = 0
     explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    cast_face = getattr(TopoDS, "Face_s", None) or TopoDS.Face
     index = 0
     processed = 0
+    retried_faces = 0
+    recovered_faces = 0
     if progress:
         progress(10, f"Преобразуем грани: 0/{face_count:,}")
     if diagnostics:
         diagnostics("face-conversion-progress", processed=0, total=face_count)
     while explorer.More():
-        face = TopoDS.Face_s(explorer.Current())
+        face = cast_face(explorer.Current())
         triangles = _face_triangles(face)
+        if triangles is None:
+            # A coarse assembly mesh can miss small faces. Retry just this face
+            # with a finer absolute deflection before omitting it from the view.
+            retried_faces += 1
+            try:
+                BRepTools.Clean_s(face)
+                BRepMesh_IncrementalMesh(
+                    face, min(deflection * 0.1, 0.1), False, min(angular_deflection, 0.2), False,
+                ).Perform()
+                triangles = _face_triangles(face)
+            except Exception as error:
+                if diagnostics:
+                    diagnostics("face-remesh-failed", faceIndex=processed, error=str(error))
+            if triangles is not None:
+                recovered_faces += 1
         if triangles is not None:
             face_points, face_cells = triangles
             point, normal = _planar_face_geometry(face)
@@ -416,7 +501,14 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
                 diagnostics("face-conversion-progress", processed=processed, total=face_count)
     if diagnostics:
         diagnostics("face-conversion-complete")
-        diagnostics("face-triangles-collected", faceCount=len(faces), triangleCount=sum(len(block) for block in face_index_blocks))
+        diagnostics(
+            "face-triangles-collected",
+            faceCount=len(faces),
+            missingFaceCount=face_count - len(faces),
+            retriedFaceCount=retried_faces,
+            recoveredFaceCount=recovered_faces,
+            triangleCount=sum(len(block) for block in face_index_blocks),
+        )
     if not faces:
         raise ValueError("В STEP-модели не найдено отображаемых граней.")
     if progress:
@@ -435,12 +527,17 @@ def load_step_model(filename: str | Path, progress=None, diagnostics=None) -> Im
     if diagnostics:
         diagnostics("feature-edges-extracted", edgeCellCount=edges.n_cells)
     diagonal = float(np.linalg.norm((mesh.bounds[1] - mesh.bounds[0], mesh.bounds[3] - mesh.bounds[2], mesh.bounds[5] - mesh.bounds[4])))
-    model = ImportedStepModel(mesh, edges, tuple(faces), max(diagonal * 1e-6, 1e-9), source_path)
+    missing_faces = face_count - len(faces)
+    model = ImportedStepModel(mesh, edges, tuple(faces), max(diagonal * 1e-6, 1e-9), source_path,
+                              missing_face_count=missing_faces, omitted_face_definitions=omitted_faces)
+    final_stat = source_path.stat()
+    if (original_stat.st_size, original_stat.st_mtime_ns) != (final_stat.st_size, final_stat.st_mtime_ns):
+        raise ValueError("STEP-файл изменился во время импорта. Повторите загрузку модели.")
     if progress:
         progress(96, "Сохраняем кэш модели…")
     _save_cached_model(model)
     if diagnostics:
-        diagnostics("vtk-cache-written")
+        diagnostics("vtk-cache-written", missingFaceCount=missing_faces)
     if progress:
         progress(100, "Подготавливаем модель…")
     return model
