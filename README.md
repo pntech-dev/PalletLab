@@ -14,11 +14,12 @@ PalletLab is a Windows application for calculating multilayer wooden pallets, ed
 
 ![PalletLab workspace with a 3D pallet and layer editor](frontend/src/assets/screenshots/workspace.jpg)
 
-> The application interface is currently available in Russian. The `0.5.0-beta` features described below are being prepared for release; see [Releases](https://github.com/pntech-dev/PalletLab/releases) for available downloads.
+> The application interface is currently available in Russian. See [Releases](https://github.com/pntech-dev/PalletLab/releases) for available downloads.
 
 ## Contents
 
-- [What's new in 0.5.0-beta](#whats-new-in-050-beta)
+- [What's new in 0.5.1-beta](#whats-new-in-051-beta)
+- [Previously in 0.5.0-beta](#previously-in-050-beta)
 - [Features](#features)
 - [Installation and updates](#installation-and-updates)
 - [Getting started](#getting-started)
@@ -26,7 +27,18 @@ PalletLab is a Windows application for calculating multilayer wooden pallets, ed
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Development](#development)
 
-## What's new in 0.5.0-beta
+## What's new in 0.5.1-beta
+
+Compared with `0.5.0-beta`:
+
+- **Faster large STEP imports:** the importer can skip exceptionally complex faces without surface curves in STEP files of 100 MB or larger, avoiding prolonged geometry processing.
+- **Clearer incomplete-model warnings:** omitted face definitions and faces without a display mesh are reported when the model is loaded, including from the cache. Some supports may be unavailable, so check the model before building a pallet.
+- **More reliable caching:** incomplete display models retain their warning information. If the source file changes during import, the result is rejected instead of cached. The original STEP file is left unchanged for CAD export.
+- **Distribution licensing:** the application is distributed under GPL-3.0-only, with license and third-party notices included in the distribution.
+
+In a test with a 269 MB (256.8 MiB) STEP assembly, the previous import did not finish within 20–30 minutes. The accelerated import completed in approximately **4 minutes 10 seconds**, and reloading the cache took about **2 seconds**. The resulting display mesh contained **5,378,891 triangles** across 165,091 displayed faces; eight complex face definitions were skipped and 20 additional faces could not be meshed. Results depend on the model and computer. Skipped faces can leave gaps or open shells, so check the equipment model, supports and exported CAD files; see [known limitations](docs/KNOWN_LIMITATIONS.en.md).
+
+## Previously in 0.5.0-beta
 
 Compared with `0.4.1-beta`:
 
